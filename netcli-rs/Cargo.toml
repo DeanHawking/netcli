@@ -1,23 +1,25 @@
 [package]
 name = "netcli"
-version = "0.1.0"
+version = "0.7.1"
 edition = "2021"
 
-# See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
-
 [dependencies]
-# 0.52.1 includes upstream fix #1206 for prompt movement when terminal height
-# reported by the TTY is too small or zero (common with serial consoles).
-# Keep the completion menu to one row in main.rs to reduce serial-console repainting.
+libc = "0.2"
+# what `match` understands
+regex-lite = "0.1"
+# 0.52.1 draws correctly on serial consoles that report no terminal height
 reedline = { version = "=0.52.1", default-features = false }
 
 [features]
-# Test-only hooks (NETCLI_UCI_CTL override, inherited PATH). Never enabled in
-# release images.
+default = ["kvm"]
+# each optional feature, see src/features/mod.rs
+kvm = []
+# keeps the inherited PATH, so that tests find the programs they need
 test-hooks = []
 
 [profile.release]
 strip = true
 lto = true
 opt-level = "z"
+codegen-units = 1
 panic = "abort"

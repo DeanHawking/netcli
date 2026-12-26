@@ -1,0 +1,9 @@
+#!/bin/sh
+# an image that is being built enables its services itself
+[ -n "$IPKG_INSTROOT" ] && exit 0
+/etc/init.d/netcli enable
+# at the next boot the init script leaves this mark; this boot is long over
+mkdir -p /var/run/netcli
+chmod 700 /var/run/netcli
+touch /var/run/netcli/booted
+exit 0

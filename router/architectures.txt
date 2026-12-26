@@ -1,0 +1,18 @@
+# Architectures of OpenWrt, as `cat /etc/apk/arch` tells on the router, and
+# Rust's target for each. One program serves all processors of a kind.
+aarch64_cortex-a53          aarch64-unknown-linux-musl
+aarch64_cortex-a72          aarch64-unknown-linux-musl
+aarch64_cortex-a76          aarch64-unknown-linux-musl
+aarch64_generic             aarch64-unknown-linux-musl
+arm_cortex-a5_vfpv4         armv7-unknown-linux-musleabi
+arm_cortex-a7               armv7-unknown-linux-musleabi
+arm_cortex-a7_neon-vfpv4    armv7-unknown-linux-musleabi
+arm_cortex-a7_vfpv4         armv7-unknown-linux-musleabi
+arm_cortex-a8_vfpv3         armv7-unknown-linux-musleabi
+arm_cortex-a9               armv7-unknown-linux-musleabi
+arm_cortex-a9_neon          armv7-unknown-linux-musleabi
+arm_cortex-a9_vfpv3-d16     armv7-unknown-linux-musleabi
+arm_cortex-a15_neon-vfpv4   armv7-unknown-linux-musleabi
+mips_24kc                   mips-unknown-linux-musl
+mipsel_24kc                 mipsel-unknown-linux-musl
+x86_64                      x86_64-unknown-linux-musl

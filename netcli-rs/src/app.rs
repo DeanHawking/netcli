@@ -1,36 +1,74 @@
-//! Process entry points: internal rollback hooks, batch/script mode, and REPL.
-use crate::cli_core::{ctl, exec::Env, session::run_batch, terminal::run_repl};
-use std::io::{self, IsTerminal};
+//! What to do with the arguments: console, script, or a call by the system.
+use crate::apply::System;
+use crate::console::run_repl;
+use crate::features::REGISTRY;
+use crate::session::run_batch;
+use crate::system::runner::Env;
+use std::io::{self, BufRead, IsTerminal};
+use std::process::ExitCode;
+use std::time::Duration;
 
-pub fn run() {
-    let args: Vec<String> = std::env::args().collect();
-    let env = Env::default();
+/// Exit status for wrong arguments.
+const USAGE: u8 = 2;
 
-    // Internal entry points: detached rollback timer and boot hook.
-    if let Some(code) = ctl::internal_command(&args, &env.ctl_paths, env.runner.as_ref()) {
-        std::process::exit(code);
+pub fn run() -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let mut args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let mut new_env: fn() -> Env = Env::default;
+    if args.first() == Some(&"--debug") {
+        args.remove(0);
+        new_env = Env::traced;
     }
-
-    if let Some(i) = args.iter().position(|a| a == "--script") {
-        let Some(path) = args.get(i + 1) else {
-            eprintln!("netcli: --script needs a file name");
-            std::process::exit(2);
-        };
-        let file = match std::fs::File::open(path) {
-            Ok(f) => f,
+    let env = new_env();
+    let system = System {
+        env: &env,
+        parts: &REGISTRY.parts,
+    };
+    match args[..] {
+        [] if io::stdin().is_terminal() => {
+            run_repl(&REGISTRY, new_env);
+            ExitCode::SUCCESS
+        }
+        [] => batch(io::stdin().lock(), &env),
+        ["--script", path] => match std::fs::File::open(path) {
+            Ok(file) => batch(io::BufReader::new(file), &env),
             Err(e) => {
                 eprintln!("netcli: cannot open script file {path}: {e}");
-                std::process::exit(2);
+                ExitCode::from(USAGE)
             }
-        };
-        let ok = run_batch(&crate::commands::REGISTRY, io::BufReader::new(file), &env, &mut io::stdout());
-        std::process::exit(if ok { 0 } else { 1 });
+        },
+        ["--version"] => {
+            println!("netcli {}", env!("CARGO_PKG_VERSION"));
+            ExitCode::SUCCESS
+        }
+        // called by the init script
+        ["--boot"] => match system.boot() {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("netcli: {e}");
+                ExitCode::FAILURE
+            }
+        },
+        // started by commit-confirm
+        ["--rollback-timer", token, seconds] => match seconds.parse() {
+            Ok(seconds) => {
+                system.run_timer(token, seconds, Duration::from_secs(1));
+                ExitCode::SUCCESS
+            }
+            Err(_) => usage(),
+        },
+        _ => usage(),
     }
+}
 
-    if !io::stdin().is_terminal() {
-        let ok = run_batch(&crate::commands::REGISTRY, io::stdin().lock(), &env, &mut io::stdout());
-        std::process::exit(if ok { 0 } else { 1 });
+fn batch(input: impl BufRead, env: &Env) -> ExitCode {
+    match run_batch(&REGISTRY, input, env, &mut io::stdout()) {
+        true => ExitCode::SUCCESS,
+        false => ExitCode::FAILURE,
     }
+}
 
-    run_repl(&crate::commands::REGISTRY);
+fn usage() -> ExitCode {
+    eprintln!("Usage: netcli [--debug] [--script FILE]");
+    ExitCode::from(USAGE)
 }

@@ -1,0 +1,8 @@
+# Gives the ports of the virtual machine names as on a home router.
+name_ports() {
+	ip link set eth0 name wan
+	ip link set eth1 name lan1
+	ip link set eth2 name lan2
+}
+
+boot_hook_add preinit_main name_ports

@@ -1,0 +1,4 @@
+#!/bin/sh
+# the configuration in effect stays, as UCI files
+[ -n "$IPKG_INSTROOT" ] || /etc/init.d/netcli disable
+exit 0

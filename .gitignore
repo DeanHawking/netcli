@@ -1,0 +1,6 @@
+build-work/
+netcli-rs/target/
+/openwrt*
+/downloads/
+/tools/
+/out/

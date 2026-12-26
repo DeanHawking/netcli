@@ -1,0 +1,14 @@
+#!/bin/sh /etc/rc.common
+# Turns the saved configuration, /etc/netcli/config.boot, into UCI files before
+# firewall (19) and network (20) start.
+# shellcheck disable=SC2034
+START=18
+
+# only at boot: `start` on a running system would drop unsaved commits
+boot() {
+	/usr/bin/netcli --boot
+}
+
+start() {
+	return 0
+}

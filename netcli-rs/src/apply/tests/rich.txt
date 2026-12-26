@@ -1,0 +1,147 @@
+set interfaces ethernet eth4
+set interfaces ethernet eth0 mtu 1600
+set interfaces ethernet eth0 vif 7 address 172.20.7.1/24
+set interfaces ethernet eth0 vif 7 mtu 1550
+set interfaces ethernet eth0 address 2001:db8:1::1/64
+set interfaces ethernet eth0 vif 8 ipv6 address autoconf
+set interfaces ethernet eth1 dhcpv6-options no-release
+set interfaces ethernet eth2 address 192.0.2.2/24
+set interfaces ethernet eth2 disable
+set interfaces bridge br0 address 172.21.0.1/24
+set interfaces bridge br0 enable-vlan
+set interfaces bridge br0 stp
+set interfaces bridge br0 mtu 1450
+set interfaces bridge br0 member interface eth3 native-vlan 1
+set interfaces bridge br0 member interface eth3 allowed-vlan 10-12
+set interfaces bridge br0 vif 10 address 172.21.10.1/24
+set interfaces pppoe pppoe0 source-interface eth4
+set interfaces pppoe pppoe0 authentication username u
+set interfaces pppoe pppoe0 authentication password p
+set interfaces pppoe pppoe0 access-concentrator ac
+set interfaces pppoe pppoe0 service-name isp
+set interfaces pppoe pppoe0 host-uniq 0a0b
+set interfaces pppoe pppoe0 mtu 1480
+set interfaces pppoe pppoe0 no-default-route
+set interfaces pppoe pppoe0 no-peer-dns
+set interfaces pppoe pppoe0 default-route-distance 5
+set interfaces pppoe pppoe0 ip adjust-mss clamp-mss-to-pmtu
+set interfaces pppoe pppoe0 ipv6 address autoconf
+set interfaces wireguard wg0 address 10.9.0.1/24
+set interfaces wireguard wg0 port 51820
+set interfaces wireguard wg0 mtu 1400
+set interfaces wireguard wg0 fwmark 5
+set interfaces wireguard wg0 private-key aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa=
+set interfaces wireguard wg0 peer phone public-key bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb=
+set interfaces wireguard wg0 peer phone preshared-key ccccccccccccccccccccccccccccccccccccccccccc=
+set interfaces wireguard wg0 peer phone allowed-ips 10.9.0.2/32
+set interfaces wireguard wg0 peer site public-key ccccccccccccccccccccccccccccccccccccccccccc=
+set interfaces wireguard wg0 peer site allowed-ips 10.10.0.0/16
+set interfaces wireguard wg0 peer site address 203.0.113.9
+set interfaces wireguard wg0 peer site port 51820
+set interfaces wireguard wg0 peer site persistent-keepalive 25
+set interfaces wireguard wg0 peer old public-key aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa=
+set interfaces wireguard wg0 peer old allowed-ips 10.9.0.3/32
+set interfaces wireguard wg0 peer old disable
+set protocols static route 10.10.0.0/16 interface wg0 distance 3
+set protocols static route 10.20.0.0/16 next-hop 192.168.1.9 distance 2
+set protocols static route 10.20.0.0/16 next-hop 100.64.0.1 interface eth1
+set protocols static route 10.0.0.0/8 blackhole
+set protocols static route6 fd00::/8 blackhole
+set protocols static route6 2001:db8:9::/48 next-hop fe80::1 interface eth1
+set service dhcp-server shared-network-name LAN subnet 192.168.1.0/24 option domain-name lan
+set service dhcp-server shared-network-name LAN subnet 192.168.1.0/24 lease 3600
+set service dhcp-server shared-network-name LAN subnet 192.168.1.0/24 static-mapping pc mac 52:54:00:00:00:01
+set service dhcp-server shared-network-name LAN subnet 192.168.1.0/24 static-mapping pc ip-address 192.168.1.20
+set service dhcpv6-server shared-network-name LAN interface eth0
+set service dhcpv6-server shared-network-name LAN subnet 2001:db8:1::/64 option name-server 2001:db8:1::1
+set service dhcpv6-server shared-network-name LAN subnet 2001:db8:1::/64 option domain-search lan
+set service dhcpv6-server shared-network-name LAN subnet 2001:db8:1::/64 static-mapping pc duid 00:03:00:01:52:54:00:00:02:02
+set service dhcpv6-server shared-network-name LAN subnet 2001:db8:1::/64 static-mapping pc ipv6-address 2001:db8:1::50
+set service dns forwarding name-server 9.9.9.9
+set service dns forwarding cache-size 5000
+set service router-advert interface eth0 managed-flag
+set service router-advert interface eth0 other-config-flag
+set service router-advert interface eth0 default-lifetime 1000
+set service router-advert interface eth0 default-preference high
+set service router-advert interface eth0 interval max 60
+set service router-advert interface eth0 interval min 20
+set service router-advert interface eth0 link-mtu 1400
+set service router-advert interface eth0 dnssl home
+set service router-advert interface eth0 name-server 2001:db8:1::2
+set service router-advert interface eth0 prefix ::/64 no-autonomous-flag
+set service ntp interface eth0
+set service ssh port 2222
+set service ssh client-keepalive-interval 30
+set service ssh disable-password-authentication
+set system name-server 1.1.1.1
+set system time-zone Europe/Kyiv
+set system syslog host 192.168.1.5 port 1514
+set system syslog host 192.168.1.5 protocol tcp
+set system static-host-mapping host-name nas inet 192.168.1.30
+set system static-host-mapping host-name nas alias files
+set system login user root authentication public-keys me type ssh-ed25519
+set system login user root authentication public-keys me key AAAAC3NzaC1lZDI1NTE5AAAAIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIII
+set nat source rule 90 exclude
+set nat source rule 90 outbound-interface name eth1
+set nat source rule 90 destination address 10.0.0.0/8
+set nat source rule 95 outbound-interface name pppoe0
+set nat source rule 95 translation address 203.0.113.5
+set nat source rule 95 protocol tcp
+set nat source rule 95 source address 192.168.1.0/24
+set nat source rule 95 source port 1000-2000
+set nat source rule 95 destination port 80
+set nat destination rule 10 inbound-interface name eth1
+set nat destination rule 10 protocol tcp
+set nat destination rule 10 destination port 8080
+set nat destination rule 10 destination address 198.51.100.1
+set nat destination rule 10 source address 198.51.100.0/24
+set nat destination rule 10 translation address 192.168.1.30
+set nat destination rule 10 translation port 80
+set nat destination rule 20 inbound-interface name eth1
+set nat destination rule 20 translation address 192.168.1.31
+set nat destination rule 20 disable
+set firewall global-options syn-cookies enable
+set firewall global-options receive-redirects disable
+set firewall global-options ip-src-route disable
+set firewall global-options state-policy invalid action drop
+set firewall zone WAN default-log
+set firewall zone LAN default-action reject
+set firewall zone LAN interface eth0.7
+set firewall zone LAN interface eth0.8
+set firewall zone LAN interface wg0
+set firewall zone LAN interface br0
+set firewall zone LAN interface br0.10
+set firewall zone LAN intra-zone-filtering action drop
+set firewall zone PPP interface pppoe0
+set firewall group address-group ADMINS address 198.51.100.7
+set firewall group address-group ADMINS include MORE
+set firewall group address-group MORE address 198.51.100.8
+set firewall group port-group MGMT port 22
+set firewall group mac-group M mac-address 52:54:00:00:00:09
+set firewall group interface-group OUT interface eth1
+set firewall ipv4 name WAN-LOCAL default-log
+set firewall ipv4 name WAN-LOCAL rule 20 action accept
+set firewall ipv4 name WAN-LOCAL rule 20 protocol tcp
+set firewall ipv4 name WAN-LOCAL rule 20 log
+set firewall ipv4 name WAN-LOCAL rule 20 limit rate 10/minute
+set firewall ipv4 name WAN-LOCAL rule 20 limit burst 3
+set firewall ipv4 name WAN-LOCAL rule 20 source group address-group ADMINS
+set firewall ipv4 name WAN-LOCAL rule 20 destination group port-group MGMT
+set firewall ipv4 name WAN-LOCAL rule 30 action jump
+set firewall ipv4 name WAN-LOCAL rule 30 jump-target SUB
+set firewall ipv4 name WAN-LOCAL rule 40 action drop
+set firewall ipv4 name WAN-LOCAL rule 40 disable
+set firewall ipv4 name WAN-LOCAL rule 50 action accept
+set firewall ipv4 name WAN-LOCAL rule 50 state established
+set firewall ipv4 name WAN-LOCAL rule 50 state related
+set firewall ipv4 name WAN-LOCAL rule 60 action accept
+set firewall ipv4 name WAN-LOCAL rule 60 state new
+set firewall ipv4 name WAN-LOCAL rule 60 source mac-address 52:54:00:00:00:08
+set firewall ipv4 name WAN-LOCAL rule 60 time weekdays Monday
+set firewall ipv4 name WAN-LOCAL rule 60 inbound-interface group OUT
+set firewall ipv4 name SUB default-action return
+set firewall ipv4 name SUB rule 10 action drop
+set firewall ipv4 name SUB rule 10 source group mac-group M
+set firewall ipv4 forward filter rule 10 action drop
+set firewall ipv4 forward filter rule 10 source address 192.168.1.66
+set system sysctl parameter net.ipv4.tcp_fin_timeout value 30

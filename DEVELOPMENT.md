@@ -1,250 +1,196 @@
 # NetCLI — Developer Guide
 
-This document explains the architecture of `netcli`, the command execution path, registration of new commands, testing, and contribution rules. It is intended for developers extending the CLI for OpenWrt.
+How to change NetCLI, check it and release it. How it is built, and why, is in [`ARCHITECTURE.md`](ARCHITECTURE.md): read that first.
 
-## 1. Purpose and Principles
+## Adding a feature
 
-`netcli` is a console management interface for OpenWrt written in Rust. It operates in an interactive mode, reads commands from a script (`--script`), or reads from standard input if stdin is not a terminal.
+An area of the router is a feature: a directory in `src/features/` that describes itself with a `Feature` (`registry.rs`). It leaves out the fields that it does not need:
 
-Core architectural principles:
+| Field | What it is |
+| --- | --- |
+| `tree` | nodes of the configuration, with help and types |
+| `packages` | the UCI files it writes; an error of `translate` refuses the commit |
+| `files` | other files it writes, such as `/etc/shadow`; `apply` puts one into effect that no service reads |
+| `services` | init scripts, and the files that make them reload |
+| `needs` | the OpenWrt package that a node requires |
+| `check` | refuses what the hardware cannot do; not asked at boot |
+| `rewrite` | replaces what must not be stored as typed, such as a password |
+| `advice` | settings that are valid but have no effect |
+| `commands` | commands of operational mode |
 
-- **The core does not know the specific set of commands.** It receives an immutable `CommandRegistry` from the application layer.
-- **The command description is the single source of truth.** The parser, `?` help, and `Tab` completions all use the same declarations.
-- **Parameters are typed.** A single `ParamType` defines parameter validation during parsing and determines when a command matches an input prefix.
-- **Commands execute without shell interpolation.** Programs are launched as `argv` via `std::process::Command`, not as a formatted shell string.
-- **Configuration changes are decoupled from applying them.** `set`/`delete` modify candidate UCI; `commit` and `commit-confirmed` go through a controlled mechanism in `core/ctl.rs`.
-- **Minimal complexity for the current scale.** The registry uses static slices; parser and completion rely on a deterministic linear search.
+`commit`, undoing a failed one, `commit-confirm`, booting, `show`, `compare`, `?` and Tab follow from these. To add a feature `x`:
 
-## 2. Repository Structure
+1. Make `src/features/x/mod.rs` with `pub const FEATURE: Feature = Feature { ..., ..Feature::NONE };`. `features/sample.rs` is a small complete one to start from. Name the files as the other features do, see the table in [`ARCHITECTURE.md`](ARCHITECTURE.md).
+2. Mention it twice in `src/features/mod.rs`: its `mod` line and its line in `FEATURES`.
 
-```text
-.
-├── .forgejo/workflows/build-all.yml  # CI: formatting, Clippy, tests, binary, and image
-├── files/                            # Overlay files for the OpenWrt image
-│   └── etc/
-│       ├── init.d/netcli-confirm     # Boot restoration of confirmed configuration
-│       └── uci-defaults/             # System initialization on first boot
-├── netcli-rs/
-│   ├── Cargo.toml                    # Dependencies and release profile
-│   ├── Cargo.lock                    # Locked dependency versions
-│   ├── rust-toolchain.toml            # Rust 1.95.0, rustfmt, Clippy, musl target
-│   └── src/
-│       ├── main.rs                   # Thin entry point
-│       ├── app.rs                    # Assembles application layer and runs CLI
-│       ├── commands/                 # Command declarations — domain layer
-│       │   ├── mod.rs                # Registry and command group ordering
-│       │   ├── operational.rs        # Operational mode commands
-│       │   ├── system.rs             # Hostname and system settings
-│       │   ├── interfaces.rs         # LAN/WAN, IPv4, gateway, DNS
-│       │   ├── dhcp.rs               # DHCP server and LAN pool
-│       │   └── configuration.rs      # Generic UCI and transactional commands
-│       └── core/                     # CLI core, independent of specific commands
-│           ├── mod.rs
-│           ├── cli/
-│           │   ├── command.rs        # Command, Token, Action, Mode, ParamType types
-│           │   ├── parser.rs         # Input matching against command grammar
-│           │   └── completion.rs     # Tab completions and ? help from registry
-│           ├── tokenize.rs           # String tokenization, handling quotes and ?
-│           ├── terminal.rs           # Interactive Reedline/TTY adapter
-│           ├── session.rs            # Line processing, mode switching, batch mode
-│           ├── exec.rs               # Planning and execution of command actions
-│           ├── ctl.rs                # commit, commit-confirmed, confirm, rollback
-│           ├── render.rs             # Rendering structured data into tables
-│           └── json.rs               # JSON parsing for OpenWrt results
-├── packages.txt                      # Packages included in the image
-├── run-qemu.sh                       # Launching the built image in QEMU
-├── README.md                         # Brief user documentation
-└── DEVELOPMENT.md                    # This guide
-```
+If a router can do without it, or it needs a package of its own, make it optional:
 
-## 3. Roles of Main Layers
+3. Put `#[cfg(feature = "x")]` before both lines.
+4. Add `x = []` to `[features]` in `Cargo.toml`, and `x` to `default` if the image has it. For the package, name it in `cargo build` of `router/build.sh` (`--features x`) and in the check of `router.yml`.
+5. If the image has it, add its OpenWrt packages to `kvm/packages.txt`. On home routers the user installs them, `needs` tells which.
 
-### `main.rs` and `app.rs`
+Rules, which tests check where they can:
 
-`main.rs` only declares modules and calls `app::run()`. `app.rs` is the **composition root**: it builds the `Env`, processes internal service arguments for restoration, and selects one of the execution paths:
+- **Features do not use each other's code**, except that of `interfaces`. What two of them need belongs to the core. They may read each other's settings in the tree.
+- The core does not know the features. If one needs something that `Feature` cannot say, add a field to `Feature`, `Service` or `Package`, not an exception in the core.
+- `tree` starts at the root. A container that others have, too, such as `service` or `interfaces ethernet`, is declared again with only the new children; they are merged, and the help and type of the first one count. The same setting in two features is an error.
+- A UCI file belongs to one feature. Others can read it through `services`.
+- Only touch sections and options that the tree sets, or that carry a mark of an earlier commit: the owner of a router may have configured the rest in another way.
+- A type of value that only the feature has is a `ParamType::Custom`; its `names` offers existing names for Tab, from the system or from the configuration.
 
-1. `netcli --script FILE` — executes the file line by line;
-2. If stdin is not a TTY — reads commands from standard input;
-3. Otherwise — launches the interactive REPL.
+A build without a feature does not know its settings. It does not drop them: such a `config.boot` is refused as a whole, with the line, and OpenWrt starts with the UCI files as they were.
 
-In all modes, the exact same `commands::REGISTRY` is passed. This allows sharing the parser/session logic between REPL and batch mode.
+## Adding a configuration node
 
-### `core/cli/command.rs` — Command Model
+Add a `Schema` entry to `tree.rs` of the feature, in alphabetical order (a test checks this):
 
-Key types:
+- `Kind::Node` — fixed container (`system`)
+- `Kind::Tag` — named instances (`ethernet eth0`)
+- `Kind::Leaf` — one value
+- `Kind::Multi` — several values, order kept
+- `Kind::Flag` — no value (`disable`)
 
-- `Mode::Operational` and `Mode::Configuration` — CLI modes;
-- `Token::Literal("show")` — fixed keyword;
-- `Token::Param { name, ty }` — typed parameter;
-- `ParamType` — rules for accepting values (`Hostname`, `Ipv4`, `Ipv4Cidr`, `Ipv4Netmask`, `Uint`, `UciPath`, `LeaseTime`, etc.);
-- `Action` — semantic action to execute;
-- `Command` — sequence of tokens, help text, action, and optional mode transition;
-- `CommandRegistry` — immutable set of command groups for each mode.
+Then translate it in `uci` of the feature and test it in its `tests`. For a new kind of value add a `ParamType` (`config/param.rs`) with its `matches` and `help`.
 
-`switch_to` specifies mode transition after successful execution. `quits` marks commands that terminate the session entirely.
+If a setting needs another one to have an effect, add a check to `advice.rs`, and put the setting in `apply/tests/rich.txt`: a test deletes each of its lines and fails if nothing changes and nothing is said.
 
-### `core/cli/parser.rs` — Parsing
+## Adding a service
 
-`match_line(registry, mode, words)` iterates over the current mode's commands and attempts to match tokens against their declarations. The result is a `Match` containing the command and captured parameters. Errors are classified as unknown command, incomplete command, invalid parameter, or extra arguments.
+Add a `Service` to `mod.rs` of the feature: its init script and the files it reads. Reloading and the check after a commit follow from it. Set further fields only if they are needed:
 
-The current algorithm has a complexity of approximately $O(C \times T)$, where $C$ is the number of commands in the mode and $T$ is the number of tokens in the input. For the current small static registry, this is a simple, deterministic solution without a runtime index. If the registry grows significantly, an index on the first keyword can be added without modifying the `Command` model.
+| Field | When |
+| --- | --- |
+| `watched` | its program ends if it cannot use its configuration |
+| `check` | there is a way to ask whether it accepts its files |
+| `restart_for` | reloading is not enough for some changes |
+| `reloaded` | something is left to do afterwards |
+| `early` | it starts before NetCLI's boot hook |
 
-**Registration order matters:** specific user-friendly commands must precede generic patterns like `set <path> <value>` so the parser selects an explicit command rather than a generic fallback.
+If it reads a UCI file of its own, add a `Package`.
 
-### `core/cli/completion.rs` — Tab and `?`
+## Adding a command
 
-Both `suggestions` and `help_entries` read the same `CommandRegistry` as the parser. This prevents scenarios where help suggests a command the parser does not understand. Keywords support unambiguous abbreviations: for instance, `show interfa` resolves to `show interfaces`. If a prefix matches multiple keywords, the parser returns `MatchError::Ambiguous` rather than executing an arbitrary first match.
+Add a `Command` to `commands.rs` of the feature. Its action is `Run` with a function that returns text, or `Watch` with one that returns the program to watch until Ctrl-C. `show/` has helpers for programs, `ubus` and tables. Commands about the configuration itself belong to the core: `commands/`, with a `SessionAction` and its line in `session/run.rs`.
 
-- `Tab` in `terminal.rs` displays matching literal keywords.
-- `?` shows the next keyword or parameter prompt, such as `<value>`, along with the command help text.
-- Actual parameter values (IP addresses, hostnames, etc.) are not auto-guessed; they are entered by the administrator.
+## Checks
 
-`terminal.rs` uses `Reedline` with `InputMode::CursorPrefix` and a `ListMenu` restricted to a single line for better serial console behavior. Terminal UI changes must not duplicate command grammar — they must consume `completion.rs`.
-
-### `core/tokenize.rs` — String Tokenization
-
-The tokenizer handles single and double quotes. Quoted values containing spaces become a single token; quotes are removed. Empty strings `""` are supported. Unmatched quotes are treated as part of the actively typed input string. The `help_request` function detects `?` as a help request if the symbol stands as a standalone token at the end of the command.
-
-### `core/session.rs` — Session Management
-
-`process_line` is the common entry point for a single line. It handles `?` requests, tokenizes input, invokes the parser, runs the action, and switches modes if required. A failed command must not switch modes.
-
-`run_batch` reads input line by line and returns an overall success status. The interactive terminal adapter uses the same `process_line`, ensuring command logic does not diverge between scripts and the REPL.
-
-### `core/exec.rs` — Planning and Execution
-
-`plan()` translates an `Action` into an internal `Plan`: executing a program with arguments, rendering a table, running a service transaction operation, or changing mode without invoking an external binary. `execute()` runs the plan and returns output text alongside a success flag.
-
-External processes are executed as an array of arguments (`argv`) rather than through `sh -c`. This is essential: new commands must validate parameters and pass arguments without concatenating shell commands.
-
-`Runner` abstracts external process execution. Production code uses a system runner; unit tests can replace it with a call recorder to verify commands without altering a real system.
-
-### `core/ctl.rs` — Safe Configuration Transactions
-
-`uci set`, `uci delete`, and `uci changes` modify the candidate configuration. `ctl.rs` introduces managed application and recovery:
-
-- `commit` — creates a configuration snapshot, applies UCI commit, and reloads relevant services;
-- `commit-confirmed N` — additionally starts an automatic rollback timer;
-- `confirm` — cancels a pending automatic rollback;
-- `rollback N` — loads an older snapshot into candidate state; `rollback 0` discards uncommitted changes;
-- Internal entry points and an init hook ensure recovery of incomplete confirmed operations post-reboot.
-
-Before making network changes that risk dropping SSH connectivity, use `commit-confirmed`, verify access under the new configuration, and only then call `confirm`.
-
-## 4. Adding a Command
-
-### Option A: Command uses an existing action
-
-1. Select a domain file in `src/commands/`: `system.rs`, `interfaces.rs`, `dhcp.rs`, `operational.rs`, or `configuration.rs`.
-2. Add a `Command` entry to `COMMANDS`.
-3. Define the command in `tokens`; use `Token::Literal` for keywords and `Token::Param` for arguments.
-4. Select an existing `ParamType` and `Action`.
-5. Add unit tests for parser, completion, and execution planning if needed.
-
-Example declaration (existing LAN IPv4 assignment template):
-
-```rust
-Command {
-    tokens: &[
-        Token::Literal("set"),
-        Token::Literal("interfaces"),
-        Token::Literal("lan"),
-        Token::Literal("ipv4"),
-        Token::Literal("address"),
-        Token::Param { name: "cidr", ty: ParamType::Ipv4Cidr },
-    ],
-    help: "Set LAN IPv4 address in CIDR notation",
-    action: Action::SetInterfaceAddress("lan"),
-    switch_to: None,
-    quits: false,
-}
-```
-
-For `SetPath`, `SetConstant`, `AddList`, `DeletePath`, and other built-in actions, no new core branches are required. The action determines which UCI parameter is written to and how. Logical interface IPv4 addresses use `Action::SetInterfaceAddress`: the address comes in `IPv4/CIDR` format, and the executor sets `proto=static`, `ipaddr`, and the calculated `netmask`. If the `network.lan` or `network.wan` section is missing, the executor creates it as a UCI `interface`; physical `device` properties are specified separately by the admin.
-
-### Option B: Adding a new command domain
-
-1. Create `src/commands/<domain>.rs` and declare `pub const COMMANDS: &[Command]`.
-2. Add `pub mod <domain>;` inside `src/commands/mod.rs`.
-3. Add `domain::COMMANDS` to the required group in `OPERATIONAL_GROUPS` or `CONFIGURATION_GROUPS`.
-4. Verify command signatures do not conflict and ensure specific patterns precede generic ones.
-
-### Option C: Adding new behavior
-
-If no existing `Action` fulfills the requirement:
-
-1. Add a new variant to `Action` in `core/cli/command.rs`.
-2. Add translation of this variant to a `Plan` in `core/exec.rs` (`plan`).
-3. Add execution logic for the new `Plan` in `execute()`, or build a small dedicated module if the behavior is complex.
-4. Add unit tests covering expected `argv` plan mapping as well as session success/failure scenarios.
-5. For configuration changes, do not bypass `ctl.rs` if the action should be snapshot/rollback-safe.
-
-### Adding a New Parameter Type
-
-If existing `ParamType` options are insufficient, add a variant and validation logic to `ParamType::matches()` in `core/cli/command.rs`. Then add positive/negative unit tests in `core/cli/parser.rs` (and completion tests if appropriate). Do not implement separate validation logic for parser and Tab: both must utilize the exact same type.
-
-## 5. Current Commands and Modes
-
-The current command set is detailed in `src/commands/` and organized by mode:
-
-- `netcli>` — operational mode: `show`, `show interfaces`, `show system`, `show log`, `ping <host>`, `configure`, `exit`, `logout`;
-- `netcli#` — configuration mode: friendly `set ...`, `delete ...`, generic `set <uci-path> <value>`, `show`, `commit`, `commit-confirmed <timeout>`, `confirm`, `rollback <n>`, `exit`.
-
-In configuration mode, `CONFIGURATION_GROUPS` order is intentional: domain commands (`system`, `interfaces`, `dhcp`) precede generic UCI commands defined in `configuration.rs`.
-
-The standalone `show` command declaration varies by mode: in operational mode, it renders help listing `show` subcommands, whereas in configuration mode it displays candidate changes. Long-form read-only subcommands (`show interfaces`, `show system`, `show log`) are registered across both modes.
-
-## 6. Testing and Local Development
-
-Requires a Rust toolchain with `rustfmt`, `clippy`, and `x86_64-unknown-linux-musl` target. The target version is locked in `netcli-rs/rust-toolchain.toml` (`1.95.0`).
-
-Run commands from the `netcli-rs` directory:
+CI runs these; it does not reformat code or update `Cargo.lock`, so both must be committed.
 
 ```sh
-# If Cargo.lock is not yet synced with locked Reedline:
-cargo update --package reedline --precise 0.52.1
-
-# Formatting (enforced automatically in CI):
-cargo fmt --all
+cd netcli-rs
 cargo fmt --all -- --check
-
-# Static analysis and unit tests:
 cargo clippy --locked --all-targets --features test-hooks -- -D warnings
-cargo test --locked --features test-hooks
-
-# Release binary for OpenWrt x86-64:
+tests/build-uci.sh target/uci    # needs git and cc; without uci its tests are skipped
+PATH="$PWD/target/uci:$PATH" cargo test --locked --features test-hooks
 cargo build --release --target x86_64-unknown-linux-musl --locked
 ```
 
-The `.forgejo/workflows/build-all.yml` workflow runs formatting checks, Clippy, Rust unit tests, and shell syntax checks; it then builds the static CLI binary for `x86_64-unknown-linux-musl` alongside the target OpenWrt image. CI formats code within its runner checkout but does not commit changes back to Git automatically.
+Clippy and the tests also have to pass with `--no-default-features`.
 
-Upon successful builds, test functionality in QEMU and then on target serial/SSH environments. A manual checklist is provided in `VERIFY.md`.
+Test a built image in virtual machines, about five minutes without KVM:
 
-## 7. Mandatory Change Guidelines
+```sh
+tests/vm.py openwrt-*-squashfs-combined.img.gz --provider provider.img.gz
+```
 
-- Do not duplicate command grammar separately across parser, help, and completion logic.
-- Do not pass raw shell command strings; use `argv` arrays with validated parameters.
-- Do not place specific command declarations after generic fallbacks if the matcher resolves to the first matching template.
-- Do not apply network modifications blindly: use `commit-confirmed` for changes carrying access loss risks.
-- For every newly added command, include tests covering positive cases, invalid parameter handling, and expected actions.
-- When changing grammar, verify execution, `?`, and `Tab` completions simultaneously.
-- Do not interpret the absence of `tty`/`stty` in minimal OpenWrt builds as proof of TTY absence: it merely indicates missing userland utilities in the root filesystem.
+The provider is the same image with one more package, `rp-pppoe-server`; the CI workflow shows how to build it. Without `--provider`, PPPoE, IPv6 and WireGuard are not tested. A group (`network`, `provider`, `recipes`, `system`) can be named to run it alone.
 
-## 8. Scope Limits
+It covers the default configuration, a client behind the router, the firewall with chains and with zones, flow offloading, `commit-confirm`, a power cut, two images with a power cut while one is installed, the factory reset, the recipes of `docs/recipes.md` with real traffic, and over PPPoE: the MTU, IPv6 with prefix delegation and a WireGuard tunnel, before and after a power cut. `VM_LOGS=DIR` keeps the consoles of a failed run.
 
-NetCLI is intentionally designed as a focused management CLI rather than a full interactive OpenWrt shell. The supported command set is explicitly defined by the registry in `src/commands/`. Before introducing a new subsystem, define its grammar, parameter validation, action, test cases, and expected rollback behavior. Full compilation and execution under QEMU must always be verified via CI or manual testing for the specific code revision.
+Test the package, about five minutes without KVM:
 
-## Candidate configuration and save/restore workflow
+```sh
+APK=<ImageBuilder>/staging_dir/host/bin/apk router/build.sh out x86_64
+tests/home.py home.img.gz out/netcli-*-x86_64.apk
+```
 
-NetCLI configuration mode supports `compare` (and `show`) to inspect staged UCI changes before applying them, `commit` to apply them, and `save` to record the committed `/etc/config` files as an explicit boot restore point. The save operation refuses to run while uncommitted UCI changes exist; use `compare`, then `commit`, then `save`.
+`home.img.gz` is an image of the ImageBuilder with the packages of `router/test-packages.txt` and `FILES=router/test-files`, which gives the ports the names `wan`, `lan1` and `lan2`. The test installs the package on it, takes over the network and the firewall with the lines of `docs/home-router.md`, and removes it again; a client behind the router must reach the WAN after every step.
 
-`save` creates `/etc/netcli/saved-config/` and the executable `/etc/netcli/config.boot`. The `netcli-config` init hook runs before the normal network startup and restores the saved files. OpenWrt's regular `uci commit` already persists `/etc/config`; this additional save point makes the requested explicit boot configuration visible and restorable. Saving a new snapshot replaces the previous saved snapshot.
+## Making a release
 
-## 9. Licensing and Third-Party Components
+1. Set `version` in `netcli-rs/Cargo.toml`, run `cargo check` for `Cargo.lock`, and describe the version in `CHANGELOG.md`.
+2. Commit to `main` and wait for CI.
+3. `git tag -a v0.2.0 -m "NetCLI 0.2.0"` and `git push origin v0.2.0`.
 
-The original source code of NetCLI is licensed under the **MIT License** (with the project architecture and development supervised and directed by the human author, utilizing AI-assisted generation tools). See the root `LICENSE` file for the official license terms.
+Two pipelines run, which share their steps in `.forgejo/check.sh` and `.forgejo/fetch.sh`: `kvm.yml` for the image and `router.yml` for the packages. Each checks that tag, version and changelog agree, builds, tests, and only then adds its files to the release; the first one creates it. So a release is complete when both are done. If one fails, fix the cause and run it again: it replaces its own files.
 
-### Distribution Notes:
-1. **Rust Dependencies:** NetCLI consumes third-party crates (such as `reedline` under MIT). Their respective copyright and license notices must be preserved with binary distributions.
-2. **OpenWrt Firmware Images:** Prebuilt OpenWrt images and packaging metadata aggregate various upstream software components licensed under their own terms (including GPLv2 for the Linux kernel and core utilities). Distributing the firmware image requires complying with respective upstream licenses (e.g., providing access to source code where mandated by GPL).
-3. **No Warranty:** The software is provided "as is", without warranty of any kind. Always test configuration changes and recovery procedures in a safe environment (such as QEMU) before applying them to production network hardware.
+Both also publish on GitHub: the image, the archive of the packages, and the code without `.forgejo/`. The code of a version is one commit on `main` there, with the tag. It needs in the settings of the Forgejo repository, under Actions:
+
+- the variable `GH_MIRROR_REPO`: `owner/name` of the GitHub repository;
+- the secret `GH_MIRROR_TOKEN`: a fine-grained GitHub token for this repository with `Contents: Read and write`.
+
+Without them these steps only warn. They add to what is on GitHub and never overwrite it: if the tag is there with other code, they fail.
+
+Take the files from the release. What Forgejo offers on the page of a pipeline run is packed into a zip once more.
+
+## Licensing
+
+NetCLI is MIT licensed, see `LICENSE.md`. Binary distributions must keep the notices of the Rust dependencies; firmware images also contain GPL components whose source must be made available.
+
+### odhcpd and moved interfaces
+
+When an interface goes to another device, for example the LAN from `eth0` to a
+bridge, odhcpd of OpenWrt 25.12 keeps the index of the old device and the LAN
+gets no more router advertisements. `reload` does not help, so
+`features/dhcp/restart.rs` asks for a restart in this case only. Plain `uci` with `reload_config` has the same
+problem.
+
+### MTU of PPPoE
+
+netifd applies `option mtu` of a PPPoE interface to the port below it as well,
+which makes the connection 8 bytes smaller still. It does not if the port has a
+`config device` section. So NetCLI leaves out the default of 1492 and writes
+such a section when an MTU is set.
+
+### PPPoE on demand
+
+Left out on purpose, after tests with OpenWrt 25.12.5 (`option demand`,
+`option persist`, `option holdoff`):
+
+- With `demand`, netifd removes the default route when the idle connection
+  closes, and has none before the first one opens. Traffic to the Internet then
+  has no route, so nothing opens the connection again. A route on a second
+  interface over `pppoe0` is lost as soon as the provider gives another address.
+- With `persist` and `holdoff 7`, pppd connected again at once after the
+  provider closed the connection.
+
+### Flow offloading
+
+fw4 takes the devices of its flowtable from `option network` of the zones, not
+from `option device`, which NetCLI uses. So the zones get both while something
+is offloaded. fw4 leaves out devices that do not exist yet; its hotplug script
+reloads it when a network with a zone comes up.
+
+### Ctrl-C and lost connections
+
+`signal.rs` keeps an interactive session alive on Ctrl-C with an empty
+handler. `SIG_IGN` would not do: programs would inherit it. While the
+configuration changes, SIGINT, SIGHUP and SIGTERM wait until the lock is
+released, and programs started with `Runner::run_shielded` are in a process
+group that the terminal does not signal. So no commit stops halfway.
+
+### Commits while the router starts
+
+The console takes commands some seconds before the init hook applies
+`config.boot`, which would undo a commit made earlier. `commit` therefore
+refuses until the hook has left `/var/run/netcli/booted`.
+
+### Two images
+
+Partition 1 holds GRUB and a kernel per image, partitions 2 and 3 a system each. `features/kvm/disk.rs` makes partition 3 when the first image is added: behind partition 2 and as large. It refuses if anything else is there.
+
+OpenWrt needs no change for this. The kernel gets `root=PARTUUID=<disk>-03`, and fstools puts the overlay behind the squashfs of whatever partition is the root, at the next border of 64 KiB. If it finds a gzip archive there instead, it formats the overlay and unpacks the archive (`FS_TARGZ` in fstools). `add system image` writes the output of `sysupgrade -b` to this place, so the new image starts with the same configuration.
+
+`grub.cfg` is the only list of the images. The order keeps the router bootable at any time: first the old entry goes, then its partition is overwritten, and the new entry comes last. The boot partition is ext4 without a journal, which GRUB could not replay. After a power loss the kernel may find its tables inconsistent and refuse to write, so NetCLI writes everything to the disk before and after it replaces a file there, and runs `e2fsck` before every change.
+
+GRUB of OpenWrt has no `loadenv`, so it cannot count failed starts and go back by itself.
+
+`sysupgrade` still works from both images: it writes partitions 1 and 2 and its own menu, and leaves partition 3 unused.
+
+### Images and QEMU
+
+`sysupgrade` on x86 only checks the start of an image and installs a download
+that broke off, so `add system image` reads it to its end first. When testing
+upgrades in QEMU without KVM use one CPU: with two, writing the image can hang.
+To offer an image to the machine, run `python3 -m http.server` next to it; the
+host is `10.0.2.2` from the WAN side.

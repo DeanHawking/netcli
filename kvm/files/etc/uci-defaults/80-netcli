@@ -1,0 +1,4 @@
+#!/bin/sh
+# Enable the boot hook of NetCLI on first boot.
+/etc/init.d/netcli enable
+exit 0

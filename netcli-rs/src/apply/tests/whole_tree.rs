@@ -2,7 +2,7 @@
 use super::*;
 
 /// Settings of every kind, all of them in use.
-const RICH: &str = include_str!("rich.txt");
+pub(super) const RICH: &str = include_str!("rich.txt");
 
 /// Deleting any of these leaves the default, or something that has no
 /// effect: a comment, or what is switched off.
@@ -23,7 +23,7 @@ const NO_EFFECT: [&str; 13] = [
 ];
 
 /// Every node below `node`.
-fn paths(node: &Node, to: &[String]) -> Vec<Vec<String>> {
+pub(super) fn paths(node: &Node, to: &[String]) -> Vec<Vec<String>> {
     let mut found = Vec::new();
     for name in node.names() {
         let path = [to, &[name.to_string()]].concat();
@@ -149,6 +149,7 @@ fn no_setting_is_removed_in_silence() {
     });
     let sections: Vec<_> = sections.collect();
     let tree = r.system().running().unwrap();
+    let running = &tree;
     let effects = |tree: &Node| {
         let files = parts.files.iter();
         let files = files.map(|f| Ok((f.name, (f.translate)(&r.env, "", tree)?)));
@@ -156,9 +157,9 @@ fn no_setting_is_removed_in_silence() {
         let mut found: Vec<String> = files.iter().map(|(_, text)| text.clone()).collect();
         for (package, own) in packages.iter().zip(&sections) {
             found.extend(package.edits(own, &sections[0], tree)?);
-            found.extend((package.warnings)(own, tree));
+            found.extend((package.warnings)(own, &sections[0], tree));
         }
-        let (old, new) = (tree, tree);
+        let (old, new) = (running, tree);
         let outcome = Outcome { old, new, files };
         found.extend(parts.advice.iter().flat_map(|advice| advice(&outcome)));
         Ok::<_, String>(found)

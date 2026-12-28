@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
-"""Tests a built image in QEMU virtual machines.
+"""Tests the package in QEMU virtual machines.
 
-Four groups of tests run at the same time, each with its own router. Without
-KVM they take about five minutes. Needs qemu-system-x86_64.
+It is installed on a plain OpenWrt, which gets the configuration of
+config.boot: eth0 is the WAN and eth1 the LAN. The groups
+of tests run at the same time, each with its own router. Without KVM they take
+about ten minutes. Needs qemu-system-x86_64 and the internet.
 """
 import argparse
 import functools
@@ -19,11 +21,13 @@ import sys
 import tempfile
 import threading
 import time
+import urllib.request
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 VERSION = re.search(r'^version = "(.+)"', (ROOT / "netcli-rs/Cargo.toml").read_text(), re.M)[1]
 HOST = "10.0.2.2"  # this machine, seen from the WAN side
 BOOT = 240  # seconds; a few with KVM, under a minute without
+PACKAGES = "https://downloads.openwrt.org"
 
 
 class Failure(Exception):
@@ -90,14 +94,14 @@ def together(*jobs):
 
 
 class Machine:
-    """An OpenWrt whose root shell is on the serial port."""
+    """An OpenWrt; the serial port is logged in as root."""
 
-    def __init__(self, name, disk, nics, original=None):
+    def __init__(self, name, disk, nics):
         self.name, self.nics = name, nics
         self.disk = disk.with_name(f"{name}.img")
         self.serial = disk.with_name(f"{name}.sock")
         self.log = disk.with_name(f"{name}.log")
-        shutil.copy(original or disk, self.disk)
+        shutil.copy(disk, self.disk)
         self.process = None
 
     def mac(self, nic):
@@ -128,7 +132,10 @@ class Machine:
                 if time.time() > end:
                     raise Failure(f"{self.name}: QEMU did not start") from None
                 time.sleep(0.2)
-        self.read(r"root@[^\n]*[#$] ", BOOT, nudge=b"\n")
+        self.prompt = self.read(r"root@[^\n]*[#$] ", BOOT, nudge=b"\n")[0]
+        # it is NetCLI, or the shell if this was before the end of the first boot
+        self.socket.sendall(b"ash\n")
+        self.read(r":~# ", BOOT)
         self.sh("dmesg -n 1", BOOT)
         started = "logread | grep -q 'procd: - init complete'"
         self.wait(f"{self.name} starts", f"{started} && {network}", BOOT)
@@ -138,14 +145,6 @@ class Machine:
             self.process.kill()
             self.process.wait()
             self.socket.close()
-
-    def wait_for_exit(self, seconds=BOOT):
-        """The machine wants to restart."""
-        try:
-            self.process.wait(seconds)
-        except subprocess.TimeoutExpired:
-            raise Failure(f"{self.name} did not restart") from None
-        self.socket.close()
 
     def read(self, pattern, seconds, nudge=None):
         end = time.time() + seconds
@@ -224,11 +223,14 @@ show log
 show nat source rules
 show nat destination rules
 show system
+show system connections
 show system json
+show system processes
+show system storage
 show version
 """
 
-# the client is the same image with one port
+# the client is the same system with one port
 CLIENT = """
 delete service
 delete interfaces ethernet eth0 address dhcpv6
@@ -317,6 +319,19 @@ def network(disk, web):
         ok, out = router.cli("show dhcp server leases")
         check("the lease is shown", ok and client.mac(0) in out, out)
 
+        address = re.search(r"192\.168\.1\.\d+", out)[0]
+        client.configure("the client has an SSH server", "set service ssh port 22")
+        router.wait("it answers", f"ssh -y root@{address} true < /dev/null")
+        ok, out = router.sh(f"ssh root@{address} 'echo $((6 * 7)) > /tmp/answer; cat /tmp/answer' < /dev/null")
+        check("a command over SSH runs in the shell", ok and "42" in out, out)
+        ok, out = router.cli(f"scp root@{address}:/tmp/answer /tmp\nscp /tmp/answer root@{address}:/tmp/back")
+        check("scp copies in both directions", ok and "42" in router.sh("cat /tmp/answer")[1]
+              and "42" in client.sh("cat /tmp/back")[1], out)
+        ok, out = router.sh(f"echo 'show version' | ssh root@{address}")
+        check("SSH opens NetCLI", ok and f"{VERSION}" in out, out)
+        ok, out = router.cli(f"wget http://{HOST}:{web.port}/data to /tmp/data\nnslookup localhost 127.0.0.1\ntop")
+        check("a file is downloaded", ok and web.md5 in router.sh("md5sum /tmp/data; rm /tmp/data")[1], out)
+
         router.configure("a firewall with zones is committed", ZONES)
         check("SSH is open with zones", banner().startswith(b"SSH-2.0"))
         ok, out = client.sh(download)
@@ -337,6 +352,10 @@ def network(disk, web):
         router.sh("sync")
         router.kill()
         router.start()
+        check("root gets NetCLI at login", router.prompt.endswith("$ "), router.prompt)
+        ok, out = router.sh("cp /etc/passwd /tmp/old; netcli --no-autostart; grep ^root /etc/passwd; "
+                            "netcli --autostart; cmp /etc/passwd /tmp/old")
+        check("the login can be changed", ok and ":/bin/ash" in out, out)
         ok, out = router.cli("show configuration commands")
         check("the saved configuration survives a power cut", "offload-target" in out, out)
         check("SSH is still open on the WAN", banner().startswith(b"SSH-2.0"))
@@ -346,8 +365,8 @@ def network(disk, web):
         client.kill()
 
 
-# The provider is the same image with a PPPoE server, set up by hand: it is not
-# what is tested here.
+# The provider is the same system with a PPPoE server, set up by hand: it is
+# not what is tested here.
 PROVIDER = """
 delete firewall
 delete service
@@ -429,12 +448,12 @@ set firewall group interface-group LAN interface wg0
 """
 
 
-def provider(disk, web, provider_disk):
+def provider(disk, web):
     lan, client_port = link()
     wan, provider_port = link()
     router = Machine("router", disk, [wan, lan])
     client = Machine("client", disk, [client_port])
-    isp = Machine("provider", disk, ["user,net=10.0.2.0/24", provider_port], provider_disk)
+    isp = Machine("provider", disk, ["user,net=10.0.2.0/24", provider_port])
     download = f"wget -q -O /tmp/got http://{HOST}:{web.port}/data && md5sum /tmp/got"
 
     def everything_works(when):
@@ -464,6 +483,8 @@ def provider(disk, web, provider_disk):
             lambda: client.start(network="true"),
             isp.start,
         )
+        ok, out = isp.sh("apk update && apk add rp-pppoe-server", BOOT)
+        check("the provider gets a PPPoE server", ok, out)
         isp.configure("the provider is configured", PROVIDER)
         ok, out = isp.sh(PROVIDER_PPP)
         check("the PPPoE server runs", ok, out)
@@ -562,7 +583,7 @@ def recipes(disk, web):
         ok, out = pings(client, there)
         check("the trusted networks reach each other", ok, out)
 
-        client.sh("dropbear -p 80")  # something that answers
+        client.sh("/etc/init.d/uhttpd stop; dropbear -p 80")  # it speaks first, a web server does not
         check("the port is closed", greeting(forwarded) == b"")
         router.configure("port forwarding is committed", recipe("Port forwarding"))
         check("the port leads to the client", greeting(forwarded).startswith(b"SSH-2.0"))
@@ -602,8 +623,6 @@ def system(disk, web):
         "user,net=10.0.2.0/24",
         "user,net=192.168.1.0/24,host=192.168.1.2",
     ])
-    os.truncate(machine.disk, 512 << 20)  # room for a second image
-    url = f"http://{HOST}:{web.port}"
     try:
         machine.start()
         ok, out = machine.cli("configure\nset system host-name kept\ncomment system 'my router'\n"
@@ -620,6 +639,13 @@ def system(disk, web):
         machine.read(r"\+[^\n]*host-name pasted", 60)
         machine.read(r":~# ", 60)
         check("pasted lines are run one by one", True)
+        machine.text = ""
+        machine.socket.sendall(b"netcli\nconfigure\nset system host-name other\ncommit\n"
+                               b"set system host-name kept\ncommit\nexit\nexit\n")
+        for _ in range(2):
+            machine.read(r"Warning: the prompt shows the new host name after the next login", 60)
+        machine.read(r":~# ", 60)
+        check("a new host name is said to appear at the next login", True)
         address = "ip -4 addr show eth0 | grep -q 'inet '"
         ok, out = machine.cli("show dhcp client leases\nrelease dhcp interface eth0")
         check("the DHCP client has a lease", ok and "10.0.2.15/24" in out, out)
@@ -680,91 +706,47 @@ def system(disk, web):
         ok, out = machine.sh("(sleep 3; ping -c 3 10.0.2.2; sleep 1; killall -INT tcpdump) >/dev/null & "
                              "echo 'monitor traffic interface eth0 numeric filter icmp | match request' | netcli; wait")
         check("traffic is shown", len(re.findall("> 10.0.2.2: ICMP echo request", out)) == 3, out)
-        for name in ["missing", "broken.img.gz"]:
-            ok, out = machine.cli(f"add system image {url}/{name} now", 180)
-            check(f"a {name.split('.')[0]} image is refused", not ok, out)
-        check("nothing has changed", "kept" in machine.cli("show version\nshow configuration")[1])
-
-        add = f"add system image {url}/image.img.gz now"
-
-        def images(what, *wanted):
-            """`wanted`: names with `default` and `running` behind them."""
-            out = machine.cli("show system image")[1]
-            lines = [line.ljust(80) for line in out.splitlines()]
-            head = next(line for line in lines if "Default boot" in line)
-            default, running = head.index("Default"), head.index("Running")
-            rows = [line.split()[0] + " default" * (line[default] == "Y") + " running" * (line[running] == "Y")
-                    for line in lines[lines.index(head) + 2:] if line.strip()]
-            check(what, rows == list(wanted), out)
-
-        def restart():
-            machine.send("echo 'reboot now' | netcli")
-            machine.wait_for_exit()
-            machine.start()
-
-        # the power fails while the image is written
-        machine.sh(f"echo '{add}' | netcli > /dev/null 2>&1 &\nuntil [ -b /dev/vda3 ]; do sleep 0.1; done; sleep 0.5", 180)
-        machine.kill()
-        machine.start()
-        check("the old image starts after a power cut", "kept" in machine.cli("show configuration")[1])
-        images("and is the only one", f"{VERSION} default running")
-        ok, out = machine.cli(add, 180)
-        check("an image is installed next to the running one", ok and "is installed" in out, out)
-        images("both are listed", f"{VERSION} running", f"{VERSION}-2 default")
-        keys = machine.sh("md5sum /etc/dropbear/*key")[1]
-        restart()
-        images("the new one runs", VERSION, f"{VERSION}-2 default running")
-        ok, out = machine.cli("show configuration\nshow system commit")
-        check("it has the configuration and its history",
-              "host-name kept" in out and "/* my router */" in out and "a name" in out, out)
-        check("it has the SSH host keys", keys == machine.sh("md5sum /etc/dropbear/*key")[1])
-        ok, out = machine.cli("configure\nset system host-name second\ncommit\nsave\nexit\n"
-                              f"rename system image {VERSION}-2 to new\nset system image default-boot {VERSION}\n"
-                              "delete system image new now")
-        check("the running image is not deleted", "This image is running" in out, out)
-        restart()
-        images("the old one runs again", f"{VERSION} default running", "new")
-        check("with its own configuration", "host-name kept" in machine.cli("show configuration")[1])
-        machine.cli("set system image default-boot new")
-        restart()
-        check("the change in the new one is still there", "second" in machine.cli("show configuration")[1])
-        ok, out = machine.cli(add, 180)
-        check("the old one is replaced from the new one", ok, out)
-        restart()
-        check("it starts with the configuration of the other", "second" in machine.cli("show configuration")[1]
-              and "-02 " in machine.sh("cat /proc/cmdline")[1])
-        machine.cli("delete system image new now")
-        images("the other one is deleted", f"{VERSION} default running")
-
-        machine.send("echo 'reset system factory-default now' | netcli")
-        machine.wait_for_exit()
-        machine.start()
-        out = machine.cli("show configuration")[1]
-        check("a reset brings the default back", "host-name OpenWrt" in out, out)
     finally:
         machine.kill()
 
 
 class Web:
-    """Serves the images, and data to download."""
+    """Serves the folder, data to download, and the packages of OpenWrt."""
 
-    def __init__(self, folder, image):
+    def __init__(self, folder):
         folder.mkdir()
         data = random.randbytes(8 << 20)
         self.md5 = hashlib.md5(data).hexdigest()
         (folder / "data").write_bytes(data)
-        (folder / "image.img.gz").symlink_to(image)
-        packed = image.read_bytes()
-        (folder / "broken.img.gz").write_bytes(packed[: len(packed) // 2])
 
         class Handler(http.server.SimpleHTTPRequestHandler):
             def log_message(self, *_):
                 pass
 
+            def do_GET(self):
+                if self.path.startswith("/releases/"):
+                    try:
+                        fetch(self.path, pathlib.Path(self.translate_path(self.path)))
+                    except OSError as e:
+                        return self.send_error(502, str(e))
+                super().do_GET()
+
         handler = functools.partial(Handler, directory=folder)
         server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
         self.port = server.server_address[1]
         threading.Thread(target=server.serve_forever, daemon=True).start()
+
+
+def fetch(path, file):
+    """Every file is downloaded only once; `apk` checks the signatures."""
+    if file.exists():
+        return
+    file.parent.mkdir(parents=True, exist_ok=True)
+    with urllib.request.urlopen(PACKAGES + path, timeout=60) as answer:
+        data = answer.read()
+    with tempfile.NamedTemporaryFile(dir=file.parent, delete=False) as new:
+        new.write(data)
+    os.replace(new.name, file)
 
 
 def unpack(image, disk):
@@ -775,55 +757,93 @@ def unpack(image, disk):
         sys.exit(f"{image} is damaged")
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("image", type=pathlib.Path)
-    parser.add_argument("--provider", type=pathlib.Path, metavar="IMAGE",
-                        help="the image with a PPPoE server, see DEVELOPMENT.md")
-    parser.add_argument("group", nargs="*", help="network, provider, recipes, system (default: all)")
-    args = parser.parse_args()
-    groups = {"network": network, "recipes": recipes, "system": system, "provider": provider}
-    names = args.group or [n for n in groups if n != "provider" or args.provider]
-    if unknown := set(names) - set(groups):
-        parser.error(f"unknown group: {', '.join(unknown)}")
-    if "provider" in names and not args.provider:
-        parser.error("the group 'provider' needs --provider")
-    if not args.provider:
-        print("SKIP  PPPoE, IPv6 and WireGuard: no --provider image")
-    image = args.image.resolve(strict=True)
+# as docs/home-router.md says
+WITHOUT_LUCI = "apk del $(apk info | grep -E '^(luci|liblucihttp|rpcd-mod-luci|uhttpd)')"
+
+
+def prepare(image, folder, web, script):
+    """A disk with a plain OpenWrt on which `script` was run."""
+    disk = folder / "disk.img"
+    unpack(image, disk)
+    # as OpenWrt has them: eth0 is the LAN and eth1 the WAN
+    machine = Machine("prepare", disk, [link()[0], "user,net=10.0.2.0/24"])
+    try:
+        machine.start()
+        ok, out = machine.sh(f"sed -i 's|{PACKAGES}|http://{HOST}:{web.port}|' /etc/apk/repositories.d/*.list\n"
+                             f"apk update && {{\n{script.strip()}\n}} && "
+                             # the machines are copies, and DHCPv6 needs to tell them apart
+                             "uci delete network.globals.dhcp_default_duid && uci commit network && sync", BOOT)
+        check("a plain OpenWrt is prepared", ok, out)
+    finally:
+        machine.kill()
+    os.replace(machine.disk, disk)
+    return disk
+
+
+def save_logs(folder):
+    if logs := os.environ.get("VM_LOGS"):
+        for log in folder.rglob("*.log"):
+            shutil.copy(log, pathlib.Path(logs, "-".join(log.relative_to(folder).parts)))
+
+
+def install(web):
+    """What a user does, and the configuration that the tests start with."""
+    return f"""
+{WITHOUT_LUCI} &&
+wget -q -P /tmp http://{HOST}:{web.port}/netcli.apk &&
+apk add --allow-untrusted /tmp/netcli.apk &&
+apk add wireguard-tools tcpdump-mini conntrack &&
+netcli --autostart &&
+wget -q -O /etc/netcli/config.boot http://{HOST}:{web.port}/config.boot
+"""
+
+
+def run_groups(groups, disk, web):
+    """Runs the groups at the same time; returns those that failed."""
     failed = []
 
-    def run(name, folder, *more):
+    def run(name, group):
+        folder = disk.parent / name
         folder.mkdir()
-        disk = folder / "disk.img"
-        disk.symlink_to("../disk.img")
+        (folder / "disk.img").symlink_to(disk)
         try:
-            groups[name](disk, web, *more)
+            group(folder / "disk.img", web)
         except Exception as e:  # a bug in a test must fail it, too
             failed.append(name)
             print(f"FAIL  {name}: {type(e).__name__}: {e}", flush=True)
 
+    threads = [threading.Thread(target=run, args=group) for group in groups.items()]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    return failed
+
+
+GROUPS = {"network": network, "recipes": recipes, "system": system, "provider": provider}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("image", type=pathlib.Path, help="squashfs-combined.img.gz of OpenWrt for x86/64")
+    parser.add_argument("package", type=pathlib.Path, help="netcli-*-x86_64.apk")
+    parser.add_argument("group", nargs="*", help=f"{', '.join(GROUPS)} (default: all)")
+    args = parser.parse_args()
+    if unknown := set(args.group) - set(GROUPS):
+        parser.error(f"unknown group: {', '.join(unknown)}")
     with tempfile.TemporaryDirectory(prefix="netcli-vm-") as folder:
         folder = pathlib.Path(folder)
-        unpack(image, folder / "disk.img")
-        web = Web(folder / "web", image)
-        more = {}
-        if "provider" in names:
-            more["provider"] = [folder / "provider.img"]
-            unpack(args.provider, *more["provider"])
-        threads = [
-            threading.Thread(target=run, args=(n, folder / n, *more.get(n, [])))
-            for n in names
-        ]
-        for t in threads:
-            t.start()
-        for t in threads:
-            t.join()
-        if failed and (logs := os.environ.get("VM_LOGS")):
-            for log in folder.glob("*/*.log"):
-                shutil.copy(log, pathlib.Path(logs, f"{log.parent.name}-{log.name}"))
-    if failed:
-        sys.exit(f"failed: {', '.join(failed)}")
+        web = Web(folder / "web")
+        shutil.copy(args.package, folder / "web/netcli.apk")
+        shutil.copy(ROOT / "tests/config.boot", folder / "web")
+        try:
+            disk = prepare(args.image, folder, web, install(web))
+            failed = run_groups({name: GROUPS[name] for name in args.group or GROUPS}, disk, web)
+        except Failure as e:
+            failed = [str(e)]
+        if failed:
+            save_logs(folder)
+            sys.exit(f"failed: {', '.join(failed)}")
     print("all passed")
 
 

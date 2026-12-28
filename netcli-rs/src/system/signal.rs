@@ -1,12 +1,13 @@
 //! Signals: Ctrl-C ends the program that is running, never the CLI or a
 //! commit halfway. Also the other calls of the C library.
-use libc::{c_int, sigset_t, SIGHUP, SIGINT, SIGTERM};
+use libc::{c_int, sigset_t, SIGHUP, SIGINT, SIGQUIT, SIGTERM, SIGTSTP};
+use std::io;
 use std::mem::MaybeUninit;
 use std::os::unix::process::CommandExt;
 use std::process::Command;
 use std::ptr::null_mut;
 
-/// Keeps the CLI alive on Ctrl-C; programs it starts still end.
+/// Keeps the CLI alive on Ctrl-C and Ctrl-\; programs it starts still end.
 pub fn survive_ctrl_c() {
     // an empty handler, because programs would inherit SIG_IGN
     extern "C" fn nothing(_: c_int) {}
@@ -17,6 +18,7 @@ pub fn survive_ctrl_c() {
         action.sa_sigaction = nothing as *const () as usize;
         // without SA_RESTART, so that Ctrl-C also ends a question
         libc::sigaction(SIGINT, &action, null_mut());
+        libc::sigaction(SIGQUIT, &action, null_mut());
     }
 }
 
@@ -33,7 +35,7 @@ pub fn terminal_size() -> (usize, usize) {
     (or(size.ws_row, 24), or(size.ws_col, 80))
 }
 
-/// While this exists, signals that would end the process wait.
+/// While this exists, signals that would end or stop the process wait.
 pub struct Postponed {
     previous: sigset_t,
 }
@@ -44,7 +46,7 @@ impl Postponed {
         unsafe {
             let mut set = MaybeUninit::uninit();
             libc::sigemptyset(set.as_mut_ptr());
-            for signal in [SIGHUP, SIGINT, SIGTERM] {
+            for signal in [SIGHUP, SIGINT, SIGQUIT, SIGTERM, SIGTSTP] {
                 libc::sigaddset(set.as_mut_ptr(), signal);
             }
             let mut previous = MaybeUninit::zeroed();
@@ -60,6 +62,18 @@ impl Drop for Postponed {
     fn drop(&mut self) {
         // SAFETY: `previous` is the mask that `new` got from the system.
         unsafe { libc::pthread_sigmask(libc::SIG_SETMASK, &self.previous, null_mut()) };
+    }
+}
+
+/// Gives a program a session of its own: the SIGHUP that comes when an SSH
+/// connection drops does not reach it.
+pub fn detach(program: &mut Command) {
+    // SAFETY: the call may be made between fork and exec.
+    unsafe {
+        program.pre_exec(|| match libc::setsid() {
+            -1 => Err(io::Error::last_os_error()),
+            _ => Ok(()),
+        });
     }
 }
 
@@ -90,11 +104,11 @@ mod tests {
     #[test]
     fn signals_wait_here_but_not_in_programs() {
         let own = || blocked(&std::fs::read_to_string("/proc/thread-self/status").unwrap());
-        let bit = 1 << (SIGINT - 1);
+        let bit = 1 << (SIGINT - 1) | 1 << (SIGTSTP - 1);
         assert_eq!(own() & bit, 0);
         {
             let _postponed = Postponed::new();
-            assert_ne!(own() & bit, 0);
+            assert_eq!(own() & bit, bit);
             let program = SystemRunner.run_shielded(&["cat", "/proc/self/status"], "");
             assert_eq!(blocked(&program.stdout) & bit, 0);
         }

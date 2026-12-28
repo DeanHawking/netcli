@@ -7,7 +7,7 @@ use crate::features::REGISTRY;
 use crate::session::Session;
 use crate::system::disk::fresh_dir;
 use crate::system::paths::Paths;
-use crate::system::runner::{Env, RunResult, Runner, SystemRunner};
+use crate::system::runner::{Env, RunResult, Runner, SystemRunner, NOBODY};
 use std::fs;
 use std::io::Read;
 use std::os::unix::fs::symlink;
@@ -84,8 +84,9 @@ impl Runner for TestRunner {
     fn stream(&self, argv: &[&str], shielded: bool, reader: &mut dyn FnMut(&mut dyn Read)) -> bool {
         SystemRunner.stream(argv, shielded, reader)
     }
-    fn ask(&self, _question: &str) -> Option<String> {
-        self.0.answers.lock().unwrap().pop().map(String::from)
+    fn ask(&self, _question: &str) -> Result<String, String> {
+        let answer = self.0.answers.lock().unwrap().pop();
+        answer.map(String::from).ok_or(NOBODY.into())
     }
 }
 
@@ -247,7 +248,11 @@ fn an_image_is_installed_next_to_the_running_one() {
     assert!(!r.env.paths.run.join("keep.tgz").exists());
 
     let shown = r.ok("show system image");
-    assert!(shown.contains("Name   Default boot  Running"), "{shown}");
+    let titles = shown.lines().any(|l| {
+        l.split_whitespace()
+            .eq(["Name", "Default", "boot", "Running"])
+    });
+    assert!(titles, "{shown}");
 }
 
 #[test]
@@ -261,6 +266,11 @@ fn the_images_take_turns() {
     r.answer(&["n"]);
     let image = r.image.clone();
     assert_eq!(r.ok(&format!("add system image {image}")), "");
+    // Ctrl-C at the last question
+    r.answer(&["y", "n"]);
+    let before = (r.list(), r.boot("vmlinuz"));
+    r.err(&format!("add system image {image}"));
+    assert_eq!((r.list(), r.boot("vmlinuz")), before);
     r.answer(&["y", "n", "n"]);
     let out = r.ok(&format!("add system image {image}"));
     assert!(out.contains("set system image default-boot 9.0-2"), "{out}");

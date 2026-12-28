@@ -39,6 +39,7 @@ compile() {
     cd - > /dev/null
 }
 
+# LuCI writes the same files: what one sets the other would undo.
 package() {
     local arch="$1" target="$2" root
     root="$(mktemp -d)"
@@ -52,7 +53,7 @@ package() {
         --info "arch:$arch" \
         --info "description:One configuration tree and a command line for OpenWrt" \
         --info "license:MIT" \
-        --info "depends:firewall4 ip netifd ubus uci" \
+        --info "depends:firewall4 ip netifd ubus uci !luci-base" \
         --script "post-install:$ROOT/router/post-install" \
         --script "pre-deinstall:$ROOT/router/pre-deinstall" \
         --output "$OUT/netcli-$version-$arch.apk"

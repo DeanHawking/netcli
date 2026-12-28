@@ -19,6 +19,7 @@ use crate::registry::Feature;
 use crate::show::columns;
 use crate::system::runner::Env;
 use images::Images;
+use menu::STOCK;
 use source::Source;
 use std::path::PathBuf;
 
@@ -42,7 +43,8 @@ const IMAGE: Token = Token::Param {
 const IMAGE_NAME: ParamType = ParamType::Custom(&CustomType {
     is_valid: |s| {
         let allowed = |c: char| c.is_ascii_alphanumeric() || ".+-_".contains(c);
-        (1..=64).contains(&s.len()) && !s.starts_with('-') && s.chars().all(allowed)
+        // the menu of a fresh image has this title
+        s != STOCK && (1..=64).contains(&s.len()) && !s.starts_with('-') && s.chars().all(allowed)
     },
     help: &[("<name>", "Name of an image, see 'show system image'")],
     names: Some(|env, _| images::names(env)),

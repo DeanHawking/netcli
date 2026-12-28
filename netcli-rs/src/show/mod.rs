@@ -21,7 +21,12 @@ pub fn ubus(
     method: &str,
     render: impl Fn(&str) -> Option<String>,
 ) -> Done {
-    rendered(env, &["ubus", "call", object, method], render)
+    json(env, &["ubus", "call", object, method], render)
+}
+
+/// JSON of a program as a table.
+pub fn json(env: &Env, argv: &[&str], render: impl Fn(&str) -> Option<String>) -> Done {
+    rendered(env, argv, render)
 }
 
 /// What `render` makes of the output. The output itself is shown if it makes

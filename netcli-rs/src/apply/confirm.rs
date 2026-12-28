@@ -41,7 +41,9 @@ impl System<'_> {
         }
         let pending = self.paths().pending();
         at(&pending, fs::rename(&new, &pending))?;
-        let program = std::env::current_exe().unwrap_or_else(|_| "/usr/bin/netcli".into());
+        // after an update the file of the running program is gone
+        let program = std::env::current_exe().ok().filter(|p| p.exists());
+        let program = program.unwrap_or_else(|| "/usr/bin/netcli".into());
         let seconds = (u64::from(minutes) * 60).to_string();
         let argv = [
             &*program.to_string_lossy(),
@@ -120,6 +122,7 @@ impl System<'_> {
             let _ = fs::remove_file(archived);
         }
         at(&pending, remove_dir(&pending))?;
+        self.drop_unchanged();
         self.reload(&changes)
     }
 }

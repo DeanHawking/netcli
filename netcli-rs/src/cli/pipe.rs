@@ -172,7 +172,7 @@ fn regex(pattern: &str) -> Result<Regex, String> {
 }
 
 /// Settings whose value says who or where somebody is, or lets others in.
-const PRIVATE: [&str; 18] = [
+const PRIVATE: [&str; 20] = [
     "alias",
     "dnssl",
     "domain-name",
@@ -182,6 +182,7 @@ const PRIVATE: [&str; 18] = [
     "host-name",
     "host-uniq",
     "key",
+    "passphrase",
     "password",
     "plaintext-password",
     "preshared-key",
@@ -189,6 +190,7 @@ const PRIVATE: [&str; 18] = [
     "public-key",
     "public-keys",
     "shared-network-name",
+    "ssid",
     "static-mapping",
     "username",
 ];
@@ -250,6 +252,10 @@ fn without_addresses(word: &str) -> String {
 /// An address without its beginning: the network of the provider, or the
 /// maker of the device. `None` for anything else.
 fn masked(text: &str) -> Option<String> {
+    // the longest address with a port; also ends the recursion below
+    if text.len() > 64 {
+        return None;
+    }
     if let Ok(address) = text.parse::<IpAddr>() {
         return match address {
             a if a.is_unspecified() || a.is_loopback() => None,
@@ -361,5 +367,8 @@ mod tests {
             let found = filter("| strip-private", line).unwrap();
             assert_eq!(found.trim_end(), expected);
         }
+        let long = ":.".repeat(100_000);
+        let found = filter("| strip-private", &long).unwrap();
+        assert_eq!(found.trim_end(), long);
     }
 }

@@ -20,9 +20,11 @@ impl Cidr {
     pub fn parse(s: &str) -> Option<Cidr> {
         let (address, prefix) = s.split_once('/')?;
         let (address, v6) = address_number(address)?;
+        let bits = if v6 { 128 } else { 32 };
+        let prefix = prefix.parse().ok().filter(|n| *n <= bits)?;
         Some(Cidr {
             address,
-            prefix: prefix.parse().ok()?,
+            prefix,
             v6,
         })
     }
@@ -75,6 +77,18 @@ pub fn address_number(s: &str) -> Option<(u128, bool)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn prefixes_have_a_limit() {
+        for (address, is_valid) in [
+            ("10.0.0.0/32", true),
+            ("10.0.0.0/33", false),
+            ("fd00::/128", true),
+            ("fd00::/129", false),
+        ] {
+            assert_eq!(Cidr::parse(address).is_some(), is_valid, "{address}");
+        }
+    }
 
     #[test]
     fn addresses_of_hosts() {

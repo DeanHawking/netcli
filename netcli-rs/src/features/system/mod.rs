@@ -1,6 +1,7 @@
 //! The router itself: name, clock, log, NTP, SSH, who may log in, settings of
-//! the kernel, restarts, and tools such as `ping`.
+//! the kernel, restarts.
 mod commands;
+mod import;
 mod login;
 mod status;
 mod sysctl;
@@ -55,5 +56,6 @@ pub const FEATURE: Feature = Feature {
     rewrite: login::hash_password,
     check: sysctl::check,
     advice: login::advice,
+    import: import::import,
     ..Feature::NONE
 };

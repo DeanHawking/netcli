@@ -1,6 +1,10 @@
 //! Which section of `/etc/config/network` an interface is configured in.
+use super::addresses::addresses;
+use super::devices::is_foreign_bridge;
 use super::pppoe::{is_pppoe, PPPOE_NAME};
 use super::*;
+use crate::config::interfaces::is_wireless;
+use crate::uci::Options;
 
 /// Finds the section of each interface. A new interface takes over that of a
 /// port or bridge it replaces: `lan` stays `lan` when `eth0` joins a bridge.
@@ -26,7 +30,9 @@ pub(super) fn assign<'a, 'b>(
             continue;
         }
         let source = value(interface.config, "source-interface").map(|s| device(tree, s));
-        let mut candidates = sections.iter().filter(|s| s.kind == "interface");
+        let mut candidates = sections
+            .iter()
+            .filter(|s| s.kind == "interface" && !taken.contains(&s.id.as_str()));
         *owner = candidates
             .clone()
             .find(|s| s.marked() && s.is(PPPOE_NAME, &interface.name))
@@ -34,8 +40,7 @@ pub(super) fn assign<'a, 'b>(
                 candidates.find(|s| {
                     is_pppoe(s) && !s.marked() && source.as_ref().is_some_and(|d| s.is("device", d))
                 })
-            })
-            .filter(|s| !taken.contains(&s.id.as_str()));
+            });
         taken.extend(owner.map(|s| s.id.as_str()));
     }
     let mut take = |devices: &[&str]| {
@@ -84,8 +89,63 @@ pub(super) fn assign<'a, 'b>(
         }
         replaced.extend(old_bridges.iter().map(String::as_str));
         *owner = take(&replaced);
+        let is_port = |m: &&Member| m.bridge == name && !is_wireless(m.port);
+        let has_ports = members.iter().any(|m| is_port(&m));
+        if owner.is_none() && is_bridge && !has_ports {
+            *owner = take(&same_address(sections, interface.config));
+        }
+    }
+    for (interface, owner) in found.iter_mut().filter(without) {
+        // the WiFi network itself, or a new bridge that it is in
+        if matches!(
+            interface.kind,
+            InterfaceKind::Wireless | InterfaceKind::Bridge { .. }
+        ) {
+            let mut free = sections
+                .iter()
+                .filter(|s| only_has_wifi(s, interface.config));
+            *owner = free.find(|s| !taken.contains(&s.id.as_str()));
+            taken.extend(owner.map(|s| s.id.as_str()));
+        }
     }
     found
+}
+
+/// Whether a section waits for a WiFi network, because it names no device, and
+/// gets its address in the way that is wanted.
+fn only_has_wifi(s: &Section, config: &Node) -> bool {
+    let is_free = ["device", "ifname", "type"]
+        .iter()
+        .all(|o| s.values(o).is_empty());
+    if s.kind != "interface" || !is_free {
+        return false;
+    }
+    let wanted = values(config, "address");
+    match s.is("proto", "static") {
+        true => {
+            let all = addresses(&Options::of(s)).unwrap_or_default();
+            all.iter().any(|a| wanted.contains(&a.as_str()))
+        }
+        false => s.is("proto", "dhcp") && wanted.contains(&"dhcp"),
+    }
+}
+
+/// Bridges without cables, for example of a guest WiFi, whose interface has the
+/// address that is wanted.
+fn same_address<'a>(sections: &'a [Section], config: &Node) -> Vec<&'a str> {
+    let wanted = values(config, "address");
+    let is_empty = |device: &str| {
+        let mut bridges = sections.iter().filter(|s| is_foreign_bridge(s));
+        bridges.any(|b| b.is("name", device) && b.values("ports").is_empty())
+    };
+    let own = |s: &&Section| {
+        let all = addresses(&Options::of(s)).unwrap_or_default();
+        s.is("proto", "static") && all.iter().any(|a| wanted.contains(&a.as_str()))
+    };
+    let used = sections.iter().filter(|s| s.kind == "interface");
+    let devices = used.filter(own).filter_map(|s| s.values("device").first());
+    let devices = devices.map(String::as_str);
+    devices.filter(|d| is_empty(d)).collect()
 }
 
 /// Name of the interface section that belongs to `name` after a commit.

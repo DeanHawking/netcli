@@ -13,6 +13,7 @@ set interfaces bridge br0 stp
 set interfaces bridge br0 mtu 1450
 set interfaces bridge br0 member interface eth3 native-vlan 1
 set interfaces bridge br0 member interface eth3 allowed-vlan 10-12
+set interfaces bridge br0 member interface wlan0 native-vlan 10
 set interfaces bridge br0 vif 10 address 172.21.10.1/24
 set interfaces pppoe pppoe0 source-interface eth4
 set interfaces pppoe pppoe0 authentication username u
@@ -42,6 +43,26 @@ set interfaces wireguard wg0 peer site persistent-keepalive 25
 set interfaces wireguard wg0 peer old public-key aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa=
 set interfaces wireguard wg0 peer old allowed-ips 10.9.0.3/32
 set interfaces wireguard wg0 peer old disable
+set interfaces wireless wlan0 radio radio0
+set interfaces wireless wlan0 ssid 'At home'
+set interfaces wireless wlan0 security mode wpa2
+set interfaces wireless wlan0 security passphrase 'a secret'
+set interfaces wireless wlan0 disable-broadcast-ssid
+set interfaces wireless wlan0 isolate-stations
+set interfaces wireless wlan1 radio radio1
+set interfaces wireless wlan1 ssid Visitors
+set interfaces wireless wlan1 security passphrase 'for visitors'
+set interfaces wireless wlan1 address 192.168.60.1/24
+set interfaces wireless wlan2 radio radio1
+set interfaces wireless wlan2 ssid Neighbour
+set interfaces wireless wlan2 type station
+set interfaces wireless wlan2 security mode owe
+set interfaces wireless wlan2 address 172.22.0.2/24
+set system wireless country-code UA
+set system wireless radio radio0 channel 6
+set system wireless radio radio0 channel-width 40
+set system wireless radio radio0 transmit-power 10
+set system wireless radio radio1 band 5g
 set protocols static route 10.10.0.0/16 interface wg0 distance 3
 set protocols static route 10.20.0.0/16 next-hop 192.168.1.9 distance 2
 set protocols static route 10.20.0.0/16 next-hop 100.64.0.1 interface eth1
@@ -109,6 +130,8 @@ set firewall zone LAN default-action reject
 set firewall zone LAN interface eth0.7
 set firewall zone LAN interface eth0.8
 set firewall zone LAN interface wg0
+set firewall zone LAN interface wlan1
+set firewall zone LAN interface wlan2
 set firewall zone LAN interface br0
 set firewall zone LAN interface br0.10
 set firewall zone LAN intra-zone-filtering action drop

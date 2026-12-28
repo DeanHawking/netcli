@@ -60,6 +60,7 @@ impl Session {
             Show => self.show(&words),
             Discard => self.discard(env),
             Load => self.load(file, env),
+            Import => self.import(env),
             Merge => self.merge(file, env),
             Rollback => self.rollback(env, revision),
             Edit => self.edit(&words),

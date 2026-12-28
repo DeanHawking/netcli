@@ -9,6 +9,9 @@ use crate::output::{Done, Output};
 use crate::system::runner::Env;
 use std::path::PathBuf;
 
+const EMPTY: &str = "The configuration is empty: OpenWrt works as it was set up.\n\
+                     'import configuration' makes a configuration of its settings.";
+
 impl Session {
     /// Enters configuration mode with a fresh candidate.
     pub(super) fn configure(&mut self, env: &Env) -> Output {
@@ -25,13 +28,15 @@ impl Session {
                 ),
             ),
         };
+        let ok = text.is_empty();
+        let text = match ok && self.interactive && tree.is_empty() {
+            true => EMPTY.into(),
+            false => text,
+        };
         self.running = tree.clone();
         self.candidate = tree;
         self.failed.clear();
-        Output {
-            ok: text.is_empty(),
-            text,
-        }
+        Output { ok, text }
     }
 
     pub(super) fn discard(&mut self, env: &Env) -> Done {
@@ -251,6 +256,46 @@ impl Session {
         .into())
     }
 
+    /// Takes over what OpenWrt is set to, before the first commit.
+    pub(super) fn import(&mut self, env: &Env) -> Done {
+        self.nothing_uncommitted("import")?;
+        let system = self.system(env);
+        if !system.running()?.is_empty() {
+            return Err("There is a configuration already; 'import' is only for the start".into());
+        }
+        let found = system.import()?;
+        if found.tree.is_empty() {
+            return Err("There is nothing to import".into());
+        }
+        self.candidate = found.tree;
+        self.failed.clear();
+        self.level.clear();
+        let mut text = String::from(
+            "The settings of OpenWrt are in the candidate configuration; \
+             nothing has changed on the router yet.\n",
+        );
+        for (title, notes) in [
+            ("Not imported, ends with 'commit':", &found.notes.lost),
+            (
+                "Not imported, stays as it is in OpenWrt:",
+                &found.notes.kept,
+            ),
+        ] {
+            if !notes.is_empty() {
+                text.push_str(&format!("\n{title}\n  {}\n", notes.join("\n  ")));
+            }
+        }
+        text.push_str(match &found.refused {
+            Some(_) => "\n'commit' would refuse this until you correct it:\n  ",
+            None => {
+                "\nReview it with 'show'. Then 'commit-confirm' and 'confirm' put it into effect, "
+            }
+        });
+        text.push_str(found.refused.as_deref().unwrap_or("'discard' drops it."));
+        text.push('\n');
+        Ok(text)
+    }
+
     fn nothing_uncommitted(&self, verb: &str) -> Result<(), String> {
         if self.candidate == self.running {
             return Ok(());
@@ -280,11 +325,18 @@ impl Session {
         if self.candidate == self.running {
             return Output::success("Nothing to commit: there are no changes");
         }
+        let host = super::host();
         match self
             .system(env)
             .commit(&self.running, &self.candidate, minutes, comment)
         {
-            Ok(out) => {
+            Ok(mut out) => {
+                // like the shell, which reads it once
+                if self.interactive && super::host() != host {
+                    out.text.push_str(
+                        "Warning: the prompt shows the new host name after the next login\n",
+                    );
+                }
                 // not the candidate: a password has become a hash
                 let running = self.system(env).running();
                 self.running = running.unwrap_or_else(|_| self.candidate.clone());

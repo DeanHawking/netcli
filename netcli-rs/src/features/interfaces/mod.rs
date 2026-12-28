@@ -1,11 +1,12 @@
-//! Ports, bridges, VLANs, PPPoE, WireGuard and static routes: all that is in
-//! `/etc/config/network`.
+//! Ports, bridges, VLANs, PPPoE, WireGuard, the addresses of WiFi networks and
+//! static routes: all that is in `/etc/config/network`.
 //!
 //! Other features ask here which interfaces there are.
 mod advice;
 mod check;
 mod clients;
 mod commands;
+mod import;
 mod model;
 mod protocols;
 mod routes;
@@ -17,9 +18,10 @@ mod tests;
 mod tree;
 mod uci;
 
+pub use import::{network, wireless_names, Network};
 pub use model::{
-    active_rules, device, interfaces, static_addresses, waits_for_peers, Interface, InterfaceKind,
-    Overview,
+    active_rules, device, interfaces, members, static_addresses, waits_for_peers, Interface,
+    InterfaceKind, Overview,
 };
 pub use uci::{check_port, ipv6, section_name};
 
@@ -39,7 +41,7 @@ pub const FEATURE: Feature = Feature {
     )],
     services: &[Service {
         reloaded: renew_tunnels,
-        ..Service::new("network", &["network"])
+        ..Service::new("network", &["network", "wireless"])
     }],
     // protocols of netifd, which looks for them when it starts
     needs: &[
@@ -58,6 +60,7 @@ pub const FEATURE: Feature = Feature {
     ],
     check: check::check,
     advice: advice::advice,
+    import: import::import,
     ..Feature::NONE
 };
 

@@ -9,6 +9,18 @@ use std::collections::BTreeMap;
 /// On the `dhcp` sections whose IPv6 options are set from the tree.
 const MARK: &str = "netcli6";
 
+/// Options of router advertisements that are flags in the tree.
+pub const RA_FLAGS: [&str; 2] = ["ra_flags", "ra_slaac"];
+
+/// Those that have a value there, and where.
+pub const RA_OPTIONS: [(&str, &str); 5] = [
+    ("ra_lifetime", "default-lifetime"),
+    ("ra_preference", "default-preference"),
+    ("ra_mininterval", "interval min"),
+    ("ra_maxinterval", "interval max"),
+    ("ra_mtu", "link-mtu"),
+];
+
 /// What one interface offers.
 #[derive(Default)]
 struct Service<'a> {
@@ -116,13 +128,7 @@ fn advert(e: &mut Edits, id: &str, config: &Node) -> Result<(), String> {
     e.option(id, "ra_flags", &flags);
     e.option(id, "ra_slaac", &[slaac]);
     e.option(id, "prefix_filter", filter);
-    for (option, path) in [
-        ("ra_lifetime", "default-lifetime"),
-        ("ra_preference", "default-preference"),
-        ("ra_mininterval", "interval min"),
-        ("ra_maxinterval", "interval max"),
-        ("ra_mtu", "link-mtu"),
-    ] {
+    for (option, path) in RA_OPTIONS {
         e.option(id, option, &values(config, path));
     }
     Ok(())

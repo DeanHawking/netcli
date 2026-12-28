@@ -120,6 +120,7 @@ pub enum SessionAction {
     Discard,
     Load,
     Merge,
+    Import,
     Rollback,
     Edit,
     Up,

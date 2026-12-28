@@ -29,7 +29,7 @@ Words that the code uses all the time:
 
 ## Principles
 
-- **The tree is the source of truth.** `commit` and the boot hook bring the UCI files in line with it. Nothing is read back from UCI into the tree.
+- **The tree is the source of truth.** `commit` and the boot hook bring the UCI files in line with it. Nothing is read back from UCI into the tree, except once by `import configuration`: while there is no configuration yet, it makes a candidate of what OpenWrt has. It guesses nothing: what a feature does not understand is listed for the user.
 - **What the tree does not mention stays untouched.** The owner of a router may have set it in another way.
 - **All or nothing.** If a commit fails for any reason, the last working configuration is in effect again.
 - **Refuse, do not ignore.** A setting that OpenWrt cannot apply is an error or a warning, never silence. So a node without a translation must not be declared.
@@ -47,12 +47,16 @@ flowchart TB
     list --> firewall["firewall<br/>rules, NAT, connections"]
     list --> system["system<br/>name, clock, SSH, users"]
     list --> dhcp["dhcp<br/>DHCP, DNS, router advertisements"]
+    list --> wireless["wireless<br/>networks and radios"]
     list --> kvm["kvm (optional)<br/>images of the system"]
     firewall --> interfaces["interfaces<br/>ports, bridges, PPPoE, WireGuard, routes"]
     system --> interfaces
+    wireless --> interfaces
     dhcp --> interfaces
+    list --> tools["tools<br/>ash, ssh, scp, ping"]
     list --> interfaces
     interfaces --> core
+    tools --> core
     kvm --> core["CORE<br/>tree, language, commit and undo, session"]
 ```
 
@@ -80,6 +84,7 @@ Every directory has the same files, as far as it needs them, so who knows one fe
 | `mod.rs` | `FEATURE`: what it brings, on one page |
 | `tree.rs` | its settings, with help and types |
 | `uci.rs` or `uci/` | translates them to a UCI file |
+| `import.rs` or `import/` | the way back: sections of the UCI file as settings |
 | `commands.rs` | its commands, and what they run |
 | `show.rs` and others | turns the output of programs into tables |
 | `advice.rs` | settings that are valid but do not work together |
@@ -88,6 +93,7 @@ Every directory has the same files, as far as it needs them, so who knows one fe
 - The trees are merged: `service` of two features becomes one node with the children of both.
 - Files are written and services reloaded in the order of the list. `interfaces` comes first, because the others need them.
 - A build without a feature refuses a `config.boot` that has its settings, instead of dropping them.
+- `interfaces wireless` has two parents: `interfaces` has the address and everything else that all interfaces have, `wireless` the name, the encryption and the radio.
 - PPPoE and WireGuard are not features of their own: they are sections of the same file as all other interfaces.
 
 The fields of `Feature` and how to add one: "Adding a feature" in [`DEVELOPMENT.md`](DEVELOPMENT.md).
@@ -110,7 +116,8 @@ The fields of `Feature` and how to add one: "Adding a feature" in [`DEVELOPMENT.
 ### Map of `netcli-rs/src`
 
 ```
-app.rs                   arguments: console, script, boot hook, rollback timer
+app.rs                   arguments: console, script, login shell, boot hook, rollback timer
+login.rs                 `--autostart`: NetCLI as the login of root
 console.rs               the terminal: line editing, history, Tab, `?`
 registry.rs              `Feature`: what one brings; puts them together
 
@@ -119,22 +126,30 @@ features/                WHAT the router can do
   interfaces/              /etc/config/network
     tree.rs, protocols.rs    `interfaces`; `protocols static`
     model.rs                 which interfaces a tree has; used by other features
-    uci/                     assign, devices, pppoe, wireguard, ipv6, routes
+    uci/                     assign, devices, pppoe, wireguard, ipv6, routes, addresses
+    import/                  the way back: ports, bridges, networks, pppoe, wireguard, ipv6, routes
     check.rs, advice.rs      what a port cannot do; what does not work together
     commands.rs              show, renew, connect, monitor traffic, ...
     show.rs, clients.rs, routes.rs  what these print
   firewall/                /etc/config/firewall
     tree/, uci/              filter and nat; rules, matches, offload
+    import/                  the way back: zones, rules, pairs of zones, nat
     show.rs, connections.rs  rules with counters; tracked connections
     reach.rs, advice.rs      who gets through; what is refused or unused
   dhcp/                    /etc/config/dhcp
     uci/                     dnsmasq; dhcp6.rs for odhcpd
+    import/                  the way back: DNS, pool, hosts
     leases.rs, restart.rs    addresses given out; when odhcpd must restart
   system/                  /etc/config/system, dropbear, users
     login.rs                 password and SSH keys
     sysctl.rs                settings of the kernel
-    commands.rs, status.rs   ping, traceroute, reboot, ...; show system
+    commands.rs, status.rs   reboot, show log, ...; show system
     timezones.rs             generated from tzdata
+  wireless/                /etc/config/wireless
+    check.rs                 which radios there are
+    uci/                     the networks; radios.rs for channel, width, country
+    import.rs, show.rs       the way back; tables of clients and radios
+  tools/                   programs to work with: ash, ssh, scp, ping, ...; no settings
   kvm/                     our own image on an x86 computer
     images.rs, source.rs     list, add, delete; reads an image file
     disk.rs, menu.rs         partition table; grub.cfg
@@ -151,9 +166,12 @@ apply/                   makes a tree the running one
   parts.rs                 what features bring for it: `File`, `Service`, `Need`, ...
   files.rs, needs.rs       the new files; missing packages
   reload.rs, health.rs     tells the services; checks that they work
+  import.rs                a first tree, made of the UCI files
+  original.rs              back to OpenWrt's files if nothing was saved
   archive.rs, confirm.rs   earlier configurations; commit-confirm
   tests/                   commit, undo and boot with the real `uci`
 uci/                     `Package`; sections and their edits
+  import.rs                `Import`, `Options`, `Notes`: tools for the way back
 show/                    output of a program as it is or as a table
 cli/                     the language
   command.rs, options.rs   Command, Token, Action; options of programs
@@ -172,11 +190,13 @@ system/                  what the operating system gives
 output.rs                text and success of a command
 ```
 
-### Two products
+### With and without `kvm`
 
-| | Image for x86 (`kvm/`) | Package for home routers (`router/`) |
+The package is built without `kvm`, and so are the images that have it. The code for two systems side by side is kept, compiled and tested.
+
+| | Everything | Package (`router/`) |
 | --- | --- | --- |
-| `interfaces`, `firewall`, `dhcp`, `system` | yes | yes |
+| `interfaces`, `wireless`, `firewall`, `dhcp`, `system` | yes | yes |
 | `features/kvm/` | yes | no: `--no-default-features` |
 
 - Something belongs to `features/kvm/` only if it cannot work on a home router. If only a package is missing there, name it instead: `needs` of the feature for settings, `OPTIONAL` in `system/runner.rs` for programs.
@@ -227,7 +247,7 @@ What happens if something goes wrong:
 
 Each `Package` has a function `translate`. It gets the present sections and the tree, and says through `Edits` how the sections should be. **`Edits` only writes real differences**, so an unchanged file reloads nothing.
 
-A UCI file can have sections of others, such as OpenWrt's defaults or what LuCI wrote. NetCLI tells its own by marks:
+A UCI file can have sections of others, such as OpenWrt's defaults or what somebody wrote with `uci`. NetCLI tells its own by marks:
 
 - `option netcli '1'`: the section belongs to NetCLI, and goes when its node goes.
 - `netcli_hostname`, `netcli_servers`, `netcli6` and the like: only these options of a shared section do.
@@ -242,12 +262,13 @@ Peculiarities of `uci` that the code works around: `import` writes at once, `bat
 | --- | --- | --- |
 | `/etc/netcli/config.boot` | the saved tree; `.prev` is the one before | yes |
 | `/etc/netcli/archive` | the running tree (the newest) and 20 earlier ones | yes |
+| `/etc/netcli/original` | files from before the first commit, until `save`; a restart without `config.boot` brings them back | yes |
 | `/etc/config/*` | the UCI files, a result of the tree | yes, but the boot hook brings them in line with `config.boot` |
 | `/var/run/netcli/running` | the running tree | no |
 | `/var/run/netcli/pending` | how to undo an unconfirmed commit | no |
 | `/var/run/netcli/booted` | the boot hook has run | no |
 
-What is in `/var/run` is lost on purpose: a restart always leads back to the saved configuration.
+What is in `/var/run` is lost on purpose: a restart always leads back to the saved configuration, or without one to the settings from before the first commit.
 
 ## Boot
 
@@ -261,6 +282,7 @@ There is one binary, because its roles share the tree and the translation to UCI
 | --- | --- | --- |
 | `netcli` | a login | the console |
 | `netcli --script FILE`, or lines on stdin | a script | runs commands, exit status 1 if one failed |
+| `netcli --autostart`, `--no-autostart` | the user | what root gets at login |
 | `netcli --boot` | `/etc/init.d` | applies `config.boot` before the network starts |
 | `netcli --rollback-timer` | `commit-confirm` | undoes one commit unless it is confirmed |
 
@@ -275,8 +297,8 @@ They only share files, and a lock lets one change the configuration at a time. A
 | the settings of a feature | `tests.rs` in its directory | the same |
 | what `Feature` offers | `features/sample.rs` | a small feature that only exists there |
 | the structure | `main.rs`, `features/tests.rs` | layers, who uses whom, unique commands, sorted trees |
-| the image | `tests/vm.py` | routers, clients and a provider in QEMU, with real traffic and power cuts |
-| the package | `tests/home.py` | installed on a plain OpenWrt with the ports of a home router |
+| the package | `tests/vm.py` | installed on a plain OpenWrt: routers, clients and a provider in QEMU, with real traffic and power cuts |
+| the same on a home router | `tests/home.py` | WiFi and the ports of a home router |
 
 Everything that touches the system goes through `Env` (`system/runner.rs`): the paths and a `Runner` that starts programs. Tests replace both.
 
@@ -285,7 +307,8 @@ Everything that touches the system goes through `Env` (`system/runner.rs`): the 
 | Decision | Why |
 | --- | --- |
 | Directories by feature, not by kind of code | who changes the firewall finds its settings, translation, commands and tests in one place |
-| OpenWrt with its UCI files, instead of configuring daemons directly | its services, updates and hardware support keep working, and so do WiFi and LuCI |
+| OpenWrt with its UCI files, instead of configuring daemons directly | its services, updates and hardware support keep working |
+| No LuCI next to it | it writes the same files, so the tree would no longer be the truth; the package refuses to be installed with it |
 | No daemon | nothing to crash or to keep in memory; files and a lock are enough |
 | Applied before the network starts, not after | there is no moment with an old firewall or address |
 | Features in one binary, chosen when building | a home router has little flash; there are no versions that could not fit together |

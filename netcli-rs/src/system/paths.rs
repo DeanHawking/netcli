@@ -38,6 +38,10 @@ impl Paths {
     pub fn archive(&self) -> PathBuf {
         self.etc.join("netcli/archive")
     }
+    /// Files from before the first commit.
+    pub fn original(&self) -> PathBuf {
+        self.etc.join("netcli/original")
+    }
     pub fn running(&self) -> PathBuf {
         self.run.join("running")
     }

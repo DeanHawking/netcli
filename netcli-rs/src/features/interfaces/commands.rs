@@ -23,6 +23,7 @@ const ETHERNET: Token = interface(ParamType::EthernetName);
 const BRIDGE: Token = interface(ParamType::BridgeName);
 const PPPOE: Token = interface(ParamType::PppoeName);
 const WG: Token = interface(ParamType::WireguardName);
+const WLAN: Token = interface(ParamType::WirelessName);
 const INTERFACE: Token = interface(ParamType::InterfaceName);
 
 const VLAN: Token = Token::Param {
@@ -105,6 +106,10 @@ pub const COMMANDS: &[Command] = &[
     command!(["show" "interfaces" "wireguard" WG "peers"], "Show the public keys of the peers", Run(wireguard_part)),
     command!(["show" "interfaces" "wireguard" WG "public-key"], "Show the public key of the tunnel", Run(wireguard_part)),
     command!(["show" "interfaces" "wireguard" WG "summary"], "Show the tunnel, its peers and their handshakes", Run(wireguard)),
+    command!(["show" "interfaces" "wireless"], "Show the WiFi networks", Run(|c| interfaces(c, View::Brief))),
+    command!(["show" "interfaces" "wireless" "detail"], "Show everything about them", Run(|c| interfaces(c, View::Detail))),
+    command!(["show" "interfaces" "wireless" WLAN], "Show everything about one of them", Run(|c| interfaces(c, View::Detail))),
+    command!(["show" "interfaces" "wireless" WLAN "brief"], "Only status and addresses", Run(|c| interfaces(c, View::Brief))),
     command!(["show" "ip" "neighbors"], "Show the ARP table", Run(|c| neighbors(c, Family::V4))),
     command!(["show" "ip" "neighbors" "interface" INTERFACE], "Only of this interface", Run(|c| neighbors(c, Family::V4))),
     command!(["show" "ip" "neighbors" "state" STATE], "Only those in this state", Run(|c| neighbors(c, Family::V4))),

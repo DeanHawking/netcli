@@ -3,6 +3,8 @@
 mod boot;
 mod commit;
 mod home;
+mod import;
+mod random;
 mod recipes;
 mod whole_tree;
 
@@ -10,7 +12,7 @@ use super::*;
 pub use crate::features::REGISTRY;
 pub use crate::registry::Registry;
 pub use crate::session::Session;
-pub use crate::system::runner::{RunResult, Runner, SystemRunner};
+pub use crate::system::runner::{RunResult, Runner, SystemRunner, NOBODY};
 use crate::uci;
 pub use std::fs;
 pub use std::path::PathBuf;
@@ -84,6 +86,38 @@ config rule
 config include
 	option path '/etc/firewall.user'
 ";
+/// As OpenWrt writes it for two radios.
+pub const WIRELESS: &str = "
+config wifi-device 'radio0'
+	option type 'mac80211'
+	option path 'platform/soc/18000000.wifi'
+	option band '2g'
+	option channel '1'
+	option htmode 'HE20'
+
+config wifi-iface 'default_radio0'
+	option device 'radio0'
+	option network 'lan'
+	option mode 'ap'
+	option ssid 'OpenWrt'
+	option encryption 'none'
+	option disabled '1'
+
+config wifi-device 'radio1'
+	option type 'mac80211'
+	option path 'platform/soc/18000000.wifi+1'
+	option band '5g'
+	option channel '36'
+	option htmode 'HE80'
+
+config wifi-iface 'default_radio1'
+	option device 'radio1'
+	option network 'lan'
+	option mode 'ap'
+	option ssid 'OpenWrt'
+	option encryption 'none'
+	option disabled '1'
+";
 pub const BOOT: &str =
     "interfaces {\n    ethernet eth0 {\n        address 192.168.1.1/24\n    }\n    \
                     ethernet eth1 {\n        address dhcp\n    }\n}\n";
@@ -154,8 +188,9 @@ impl Runner for TestRunner {
         !self.0.reload_fails.load(Ordering::SeqCst)
     }
     fn pause(&self, _: Duration) {}
-    fn ask(&self, _question: &str) -> Option<String> {
-        self.0.answers.lock().unwrap().pop().map(String::from)
+    fn ask(&self, _question: &str) -> Result<String, String> {
+        let answer = self.0.answers.lock().unwrap().pop();
+        answer.map(String::from).ok_or(NOBODY.into())
     }
     fn spawn_detached(&self, argv: &[&str]) -> bool {
         let argv = argv.iter().map(|a| a.to_string()).collect();
@@ -210,6 +245,7 @@ pub fn rig_of(registry: &'static Registry) -> Option<Rig> {
     fs::write(paths.uci("dhcp"), DHCP).unwrap();
     fs::write(paths.uci("system"), SYSTEM).unwrap();
     fs::write(paths.uci("firewall"), FIREWALL).unwrap();
+    fs::write(paths.uci("wireless"), WIRELESS).unwrap();
     fs::write(paths.boot_file(), BOOT).unwrap();
     for s in ["network", "system", "dnsmasq", "firewall"] {
         fs::write(paths.etc.join("init.d").join(s), "").unwrap();
@@ -219,6 +255,9 @@ pub fn rig_of(registry: &'static Registry) -> Option<Rig> {
     for p in ["ppp", "wireguard"] {
         fs::write(protocols.join(p).with_extension("sh"), "").unwrap();
     }
+    let programs = paths.root.join("usr/sbin");
+    fs::create_dir_all(&programs).unwrap();
+    fs::write(programs.join("hostapd"), "").unwrap();
     let fake = Arc::new(Fake::default());
     Some(Rig {
         dir,
@@ -297,8 +336,8 @@ impl Rig {
 pub const NEW_LAN: &str = "set interfaces ethernet eth0 address 10.0.0.1/24";
 pub const DEL_LAN: &str = "delete interfaces ethernet eth0 address";
 
-/// The configuration that the image is delivered with.
-pub const DEFAULT: &str = include_str!("../../../../kvm/files/etc/netcli/config.boot");
+/// The configuration to start with.
+pub const DEFAULT: &str = include_str!("../../../../tests/config.boot");
 
 /// A configuration with firewall zones.
 pub const ZONES: &str = include_str!("zones.boot");

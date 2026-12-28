@@ -1,5 +1,6 @@
 //! The `device` sections: bridges with their VLANs, and MTUs.
 use super::*;
+use crate::config::interfaces::is_wireless;
 use std::collections::BTreeSet;
 
 /// Of a port without `mtu`.
@@ -11,6 +12,11 @@ const MAX_BRIDGE_VLANS: usize = 256;
 /// Whether a device section was made by NetCLI.
 pub(super) fn is_our_device(s: &Section) -> bool {
     ["device", "bridge-vlan"].contains(&s.kind.as_str()) && s.id.starts_with("netcli_")
+}
+
+/// Whether a device section is a bridge of somebody else.
+pub(super) fn is_foreign_bridge(s: &Section) -> bool {
+    s.is("type", "bridge") && !is_our_device(s)
 }
 
 /// Refuses bridges that netifd could not set up as asked.
@@ -35,6 +41,21 @@ pub(super) fn check_bridges(tree: &Node) -> Result<(), String> {
         let is_source = |i: &&Interface| value(i.config, "source-interface") == Some(port);
         if let Some(i) = interfaces.iter().find(is_source) {
             return fail(format!("it is the source-interface of {}", i.name));
+        }
+        if is_wireless(port) && configured.is_none() {
+            return fail(format!("{port} is not configured"));
+        }
+        if is_wireless(port) && member.vlan_aware {
+            if member.config.get("allowed-vlan").is_some() {
+                return fail("a WiFi network can only be in one VLAN: use 'native-vlan'".into());
+            }
+            if member.config.get("native-vlan").is_none() {
+                return fail("'native-vlan' must be set: the VLAN of the WiFi network".into());
+            }
+            let network = member.network();
+            if !interfaces.iter().any(|i| i.name == network) {
+                return fail(format!("{network} is not configured"));
+            }
         }
         if configured.is_none() && port.contains('.') {
             return fail("this VLAN is not configured".into());
@@ -73,8 +94,7 @@ pub(super) fn dissolve_foreign_bridges(e: &mut Edits, tree: &Node) -> Result<(),
     let used = |port: &str| {
         interfaces.iter().any(|i| i.name == port) || members.iter().any(|m| m.port == port)
     };
-    let foreign = |s: &&Section| s.is("type", "bridge") && !is_our_device(s);
-    for bridge in sections.iter().filter(foreign) {
+    for bridge in sections.iter().filter(|s| is_foreign_bridge(s)) {
         let ports = bridge.values("ports");
         let name = bridge.values("name").first().map_or("", String::as_str);
         let Some(port) = ports.iter().find(|p| used(p)) else {
@@ -103,6 +123,23 @@ pub(super) fn dissolve_foreign_bridges(e: &mut Edits, tree: &Node) -> Result<(),
         e.delete(&bridge.id);
     }
     Ok(())
+}
+
+/// Bridges without ports whose interface now is on another one.
+pub(super) fn remove_left_bridges(e: &mut Edits, placed: &[(Interface, String)]) {
+    let sections = e.sections;
+    let empty = |s: &&Section| is_foreign_bridge(s) && s.values("ports").is_empty();
+    for bridge in sections.iter().filter(empty) {
+        let name = bridge.values("name").first().map_or("", String::as_str);
+        let mut users = sections
+            .iter()
+            .filter(|s| s.kind == "interface" && s.is("device", name))
+            .peekable();
+        let moved = |s: &Section| placed.iter().any(|(i, id)| *id == s.id && i.device != name);
+        if users.peek().is_some() && users.all(moved) {
+            e.delete(&bridge.id);
+        }
+    }
 }
 
 /// The `device` sections: bridges, and what has an MTU of its own.
@@ -173,7 +210,8 @@ fn bridge(
     let disabled = |port: &str| interfaces.iter().any(|i| i.name == port && i.disabled);
     let members: Vec<Member> = members(tree)
         .into_iter()
-        .filter(|m| m.bridge == name && !disabled(m.port))
+        // netifd adds WiFi by itself
+        .filter(|m| m.bridge == name && !disabled(m.port) && !is_wireless(m.port))
         .collect();
     let ports: Vec<&str> = members.iter().map(|m| m.port).collect();
     let vlan_aware = interface.kind == InterfaceKind::Bridge { vlan_aware: true };

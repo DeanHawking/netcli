@@ -20,6 +20,19 @@ impl Section {
         self.is("netcli", "1")
     }
 
+    /// How to call it in a message. `uci` numbers sections without a name.
+    pub fn label(&self, package: &str) -> String {
+        let number = self.id.strip_prefix("cfg").unwrap_or_default();
+        let is_numbered = number.len() == 6 && number.bytes().all(|b| b.is_ascii_hexdigit());
+        if !is_numbered {
+            return format!("{package}.{}", self.id);
+        }
+        let known = ["name", "description", "target", "src", "interface", "mac"];
+        let known = known.iter().find_map(|o| self.values(o).first());
+        let known = known.map_or(String::new(), |name| format!(" '{name}'"));
+        format!("{package} {}{known}", self.kind)
+    }
+
     /// Whether the option has just this value.
     pub fn is(&self, option: &str, value: &str) -> bool {
         matches!(self.values(option), [one] if one == value)

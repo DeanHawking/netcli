@@ -2,6 +2,7 @@
 mod advice;
 mod commands;
 mod connections;
+mod import;
 mod reach;
 mod show;
 #[cfg(test)]
@@ -26,6 +27,7 @@ pub const FEATURE: Feature = Feature {
         ..Service::new("firewall", &["firewall"])
     }],
     advice: advice::advice,
+    import: import::import,
     ..Feature::NONE
 };
 

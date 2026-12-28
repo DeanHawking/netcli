@@ -1,4 +1,5 @@
-//! `interfaces`: ports, bridges, PPPoE and WireGuard.
+//! `interfaces`: ports, bridges, PPPoE and WireGuard, and what a WiFi network
+//! has in common with them.
 use crate::config::common::{DESCRIPTION, DISABLE_ENTRY, PORT_NUMBER};
 use crate::config::param::ParamType;
 use crate::config::schema::{flag, leaf, multi, node, tag, Schema};
@@ -23,6 +24,12 @@ pub const TREE: Schema = node(
             "WireGuard tunnel",
             ParamType::WireguardName,
             WIREGUARD,
+        ),
+        tag(
+            "wireless",
+            "WiFi network",
+            ParamType::WirelessName,
+            WIRELESS,
         ),
     ],
 );
@@ -184,6 +191,9 @@ const PPPOE: &[Schema] = &[
         ParamType::InterfaceName,
     ),
 ];
+
+/// The rest is in `features/wireless`.
+const WIRELESS: &[Schema] = &[ADDRESS, DESCRIPTION, DHCPV6_OPTIONS, DISABLE, IPV6];
 
 const WIREGUARD: &[Schema] = &[
     ADDRESS,

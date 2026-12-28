@@ -47,6 +47,8 @@ pub enum ParamType {
     PppoeName,
     /// `wg0`, `wg1`, ...
     WireguardName,
+    /// `wlan0`, `wlan1`, ...
+    WirelessName,
     /// 32 bytes in base64.
     WireguardKey,
     /// IPv4 or IPv6 network, without host bits.
@@ -64,7 +66,6 @@ pub enum ParamType {
     /// MAC address, `!` in front negates.
     MacMatch,
     /// Belongs to a feature.
-    #[allow(dead_code)] // in a build without optional features
     Custom(&'static CustomType),
     /// IP address or DNS name.
     Host,
@@ -143,6 +144,7 @@ impl ParamType {
             ParamType::BridgeName => s.strip_prefix("br").and_then(number).is_some(),
             ParamType::PppoeName => s.strip_prefix("pppoe").and_then(number).is_some(),
             ParamType::WireguardName => s.strip_prefix("wg").and_then(number).is_some(),
+            ParamType::WirelessName => s.strip_prefix("wlan").and_then(number).is_some(),
             ParamType::WireguardKey => s.len() == 44 && base64_digits(s) == Some(43),
             ParamType::Destination => ParamType::Ip.matches(s) || ParamType::Word.matches(s),
             ParamType::Host => ParamType::Ip.matches(s) || ParamType::DomainName.matches(s),
@@ -197,6 +199,7 @@ impl ParamType {
             }
             ParamType::BridgeMember => {
                 ParamType::EthernetName.matches(without_vlan(s).unwrap_or_default())
+                    || ParamType::WirelessName.matches(s)
             }
             ParamType::InterfaceName => {
                 let parent = without_vlan(s).unwrap_or_default();
@@ -204,6 +207,7 @@ impl ParamType {
                     || ParamType::BridgeName.matches(parent)
                     || ParamType::PppoeName.matches(s)
                     || ParamType::WireguardName.matches(s)
+                    || ParamType::WirelessName.matches(s)
             }
             ParamType::VlanRange => match s.split_once('-') {
                 None => vlan(s).is_some(),
@@ -284,6 +288,7 @@ impl ParamType {
             ParamType::BridgeName => &[("<brN>", "Name of a bridge")],
             ParamType::PppoeName => &[("<pppoeN>", "Name of a PPPoE connection")],
             ParamType::WireguardName => &[("<wgN>", "Name of a WireGuard tunnel")],
+            ParamType::WirelessName => &[("<wlanN>", "Name of a WiFi network")],
             ParamType::WireguardKey => &[("<base64>", "Key, see 'generate pki wireguard'")],
             ParamType::Host | ParamType::Destination => &[
                 ("<x.x.x.x>", "IPv4 address"),
@@ -319,12 +324,14 @@ impl ParamType {
             ParamType::BridgeMember => &[
                 ("<ethN>", "Ethernet interface"),
                 ("<ethN.V>", "VLAN on an Ethernet interface"),
+                ("<wlanN>", "WiFi network"),
             ],
             ParamType::InterfaceName => &[
                 ("<ethN>", "Ethernet interface"),
                 ("<brN>", "Bridge"),
                 ("<pppoeN>", "PPPoE interface"),
                 ("<wgN>", "WireGuard interface"),
+                ("<wlanN>", "WiFi network"),
                 ("<ethN.V>, <brN.V>", "VLAN on an interface"),
             ],
             ParamType::VlanRange => &[

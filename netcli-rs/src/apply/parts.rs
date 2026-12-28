@@ -3,7 +3,7 @@ use super::R;
 use crate::config::schema::Schema;
 use crate::config::tree::Node;
 use crate::system::runner::Env;
-use crate::uci::Package;
+use crate::uci::{Import, Package, Present};
 
 /// The parts of all features.
 pub struct Parts {
@@ -17,6 +17,7 @@ pub struct Parts {
     pub rewrite: Vec<Rewrite>,
     pub check: Vec<Check>,
     pub advice: Vec<Advice>,
+    pub import: Vec<fn(&Present, &mut Import)>,
 }
 
 /// Replaces what must not be kept as it was typed, such as a password.

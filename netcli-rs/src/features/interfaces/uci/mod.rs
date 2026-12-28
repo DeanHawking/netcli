@@ -8,6 +8,7 @@
 //! An interface of the tree becomes an `interface` section. Bridges, and
 //! others with an MTU, also get a `device` section. Members of a bridge have
 //! no interface section, because they have no addresses.
+pub mod addresses;
 mod assign;
 mod devices;
 pub mod ipv6;
@@ -16,6 +17,7 @@ mod routes;
 mod wireguard;
 
 pub use assign::section_name;
+pub use routes::{destination, gateway};
 
 use super::model::{
     device, interfaces, members, new_id, static_addresses, Interface, InterfaceKind, Member,
@@ -51,6 +53,7 @@ pub fn translate(e: &mut Edits, _: &[Section], tree: &Node) -> Result<(), String
         };
         placed.push((interface, id));
     }
+    devices::remove_left_bridges(e, &placed);
     release_unused(e, tree, &placed, manages_ipv6);
     if manages_ipv6 {
         ipv6::translate(e, tree, &placed)?;
@@ -60,6 +63,7 @@ pub fn translate(e: &mut Edits, _: &[Section], tree: &Node) -> Result<(), String
     e.replace_all(devices::is_our_device, &devices);
     let routes = routes::translate(sections, tree)?;
     wireguard::peers(e, tree)?;
+    routes::replace_foreign(e, &routes);
     let is_route = |s: &Section| ["route", "route6"].contains(&s.kind.as_str());
     e.replace_all(|s| is_route(s) && s.marked(), &routes);
     Ok(())

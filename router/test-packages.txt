@@ -1,4 +1,0 @@
-# What the router of tests/home.py has besides the default packages.
-# `ip-tiny` is what the package would download; radios that are only simulated
-luci ip-tiny
-kmod-mac80211-hwsim wpad-basic-mbedtls

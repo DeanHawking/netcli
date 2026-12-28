@@ -1,8 +1,0 @@
-# The ports, as OpenWrt's support for a home router describes them.
-. /lib/functions/uci-defaults.sh
-
-board_config_update
-ucidef_set_interfaces_lan_wan "lan1 lan2" "wan"
-board_config_flush
-
-exit 0

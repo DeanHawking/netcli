@@ -34,6 +34,7 @@ pub trait Runner {
     }
 
     /// Like `run_visible`, for a program that the user may end with Ctrl-C.
+    /// It may also use the terminal.
     fn watch(&self, argv: &[&str]) -> bool {
         self.run_visible(argv)
     }
@@ -72,9 +73,9 @@ pub trait Runner {
         false
     }
 
-    /// Asks the user. `None` if there is no terminal; Ctrl-C answers no.
-    fn ask(&self, _question: &str) -> Option<String> {
-        None
+    /// Asks the user. The error tells why there is no answer.
+    fn ask(&self, _question: &str) -> Result<String, String> {
+        Err(NOBODY.into())
     }
 
     /// Starts a program fully detached from the calling session (it must
@@ -83,6 +84,10 @@ pub trait Runner {
         false
     }
 }
+
+/// Why there is no answer to a question.
+pub const NOBODY: &str = "Nobody to ask; put 'now' after the command";
+const INTERRUPTED: &str = "Interrupted; nothing was changed";
 
 /// Spawns real processes.
 pub struct SystemRunner;
@@ -176,7 +181,12 @@ impl Runner for SystemRunner {
     }
 
     fn watch(&self, argv: &[&str]) -> bool {
-        match command(argv).stdin(Stdio::null()).status() {
+        // `ssh` and the like read the terminal, but never the rest of a script
+        let stdin = match std::io::stdin().is_terminal() {
+            true => Stdio::inherit(),
+            false => Stdio::null(),
+        };
+        match command(argv).stdin(stdin).status() {
             Ok(s) => s.success() || s.signal() == Some(SIGINT),
             Err(e) => {
                 eprintln!("{}", not_started(argv[0], &e));
@@ -225,45 +235,41 @@ impl Runner for SystemRunner {
         pager.wait().is_ok_and(|s| s.success())
     }
 
-    fn ask(&self, question: &str) -> Option<String> {
+    fn ask(&self, question: &str) -> Result<String, String> {
         // A script on stdin would answer with its next line. It also holds the
         // lock, so look before taking it.
         if !std::io::stdin().is_terminal() {
-            return None;
+            return Err(NOBODY.into());
         }
         let mut stdin = std::io::stdin().lock();
-        print!("{question}");
-        std::io::stdout().flush().ok()?;
-        if stdin.fill_buf().is_err() {
-            println!(); // interrupted by Ctrl-C
-            return Some("n".into());
-        }
+        let mut stdout = std::io::stdout();
+        let asked = write!(stdout, "{question}").and_then(|()| stdout.flush());
+        asked.map_err(|_| NOBODY)?;
+        // Ctrl-C is an error here, and Ctrl-D the end of the input
         let mut answer = String::new();
-        stdin.read_line(&mut answer).ok()?;
-        Some(answer)
+        let is_there = stdin.fill_buf().is_ok_and(|typed| !typed.is_empty());
+        if !is_there || stdin.read_line(&mut answer).is_err() {
+            let _ = writeln!(stdout);
+            return Err(INTERRUPTED.into());
+        }
+        Ok(answer)
     }
 
     fn spawn_detached(&self, argv: &[&str]) -> bool {
-        // out of reach of the SIGHUP that comes when an SSH connection drops
-        for wrapper in [Some("setsid"), Some("nohup"), None] {
-            let full: Vec<&str> = wrapper.into_iter().chain(argv.iter().copied()).collect();
-            let mut c = command(&full);
-            c.stdin(Stdio::null())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null());
-            if wrapper.is_none() {
-                c.process_group(0);
-            }
-            if let Ok(mut child) = c.spawn() {
-                // reap it eventually without blocking the caller; if netcli
-                // exits first the child is adopted by init and keeps running
-                std::thread::spawn(move || {
-                    let _ = child.wait();
-                });
-                return true;
-            }
-        }
-        false
+        let mut c = command(argv);
+        c.stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        signal::detach(&mut c);
+        let Ok(mut child) = c.spawn() else {
+            return false;
+        };
+        // reap it eventually without blocking the caller; if netcli exits first
+        // the child is adopted by init and keeps running
+        std::thread::spawn(move || {
+            let _ = child.wait();
+        });
+        true
     }
 }
 
@@ -293,8 +299,7 @@ impl Env {
     /// Whether the user wants it; `default` is the answer to an empty line.
     pub fn confirm(&self, question: &str, default: bool) -> Result<bool, String> {
         let choice = if default { "[Y/n]" } else { "[y/N]" };
-        let answer = self.runner.ask(&format!("{question} {choice} "));
-        let answer = answer.ok_or("Nobody to ask; put 'now' after the command")?;
+        let answer = self.runner.ask(&format!("{question} {choice} "))?;
         Ok(match answer.trim().to_ascii_lowercase().as_str() {
             "" => default,
             answer => matches!(answer, "y" | "yes"),
@@ -317,7 +322,7 @@ mod tests {
             done.send(SystemRunner.ask("Sure?")).unwrap();
         });
         let limit = std::time::Duration::from_secs(5);
-        assert_eq!(answer.recv_timeout(limit), Ok(None));
+        assert_eq!(answer.recv_timeout(limit), Ok(Err(NOBODY.into())));
     }
 
     #[test]
@@ -340,6 +345,7 @@ mod tests {
         let file = std::env::temp_dir().join(format!("netcli-detach-{}", std::process::id()));
         let _ = std::fs::remove_file(&file);
         let script = format!("sleep 0.3; echo done > {}", file.display());
+        assert!(!SystemRunner.spawn_detached(&["/nonexistent/program"]));
         assert!(SystemRunner.spawn_detached(&["sh", "-c", &script]));
         // spawn_detached returned at once; the work finishes on its own
         assert!(!file.exists());

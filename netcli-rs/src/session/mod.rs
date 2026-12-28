@@ -61,10 +61,15 @@ pub struct Session {
     failed: FailedLines,
 }
 
+/// The host name that the kernel has now.
+fn host() -> String {
+    std::fs::read_to_string("/proc/sys/kernel/hostname").unwrap_or_default()
+}
+
 /// `user@host` for the prompt.
 fn who() -> String {
     let user = std::env::var("USER").unwrap_or_else(|_| "root".into());
-    let host = std::fs::read_to_string("/proc/sys/kernel/hostname").unwrap_or_default();
+    let host = host();
     let host = host.trim();
     format!("{user}@{}", if host.is_empty() { "netcli" } else { host })
 }
@@ -183,7 +188,9 @@ impl Session {
             // it is as wanted anyway
             Action::Session(Set) => !answer.ends_with("is already set"),
             Action::Session(Delete) => !answer.starts_with("Not set"),
-            Action::Session(Copy | Rename | Comment | Edit | Load | Merge | Rollback) => true,
+            Action::Session(Copy | Rename | Comment | Edit | Load | Import | Merge | Rollback) => {
+                true
+            }
             _ => false,
         }
     }

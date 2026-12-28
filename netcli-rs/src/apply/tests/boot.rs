@@ -61,6 +61,68 @@ fn only_saved_commits_survive_a_reboot() {
     assert_eq!(r.ok("exit"), "");
 }
 
+/// Without a saved configuration the files of OpenWrt come back.
+#[test]
+fn a_first_commit_without_save_ends_at_a_reboot() {
+    let Some(mut r) = rig() else { return };
+    fs::remove_file(r.env.paths.boot_file()).unwrap();
+    let files = |r: &Rig| -> Vec<_> {
+        let names = r.system().file_names().map(|n| r.system().place(n));
+        names.map(|p| fs::read(p).unwrap_or_default()).collect()
+    };
+    let copies = |r: &Rig| fs::read_dir(r.env.paths.original()).map_or(0, |d| d.count());
+    let before = files(&r);
+    r.ok("configure");
+
+    r.ok("import configuration");
+    r.ok("commit");
+    r.ok("set system host-name other");
+    r.ok("commit");
+    assert_ne!(files(&r), before);
+    r.reboot();
+    assert_eq!(files(&r), before);
+    assert!(r.system().running().unwrap().is_empty());
+    assert_eq!(copies(&r), 0);
+
+    // power is lost before `confirm`
+    r.ok("import configuration");
+    r.ok("commit-confirm 5");
+    r.reboot();
+    assert_eq!(files(&r), before);
+
+    // undone while the router runs: later changes by others stay
+    r.ok("import configuration");
+    r.ok("commit-confirm 5");
+    r.expire_timer();
+    assert_eq!(files(&r), before);
+    assert_eq!(copies(&r), 0);
+    let changed = r.file("network") + "\nconfig route\n\toption target '10.0.0.0/8'\n";
+    fs::write(r.env.paths.uci("network"), &changed).unwrap();
+    r.reboot();
+    assert_eq!(r.file("network"), changed);
+
+    r.ok("import configuration");
+    r.ok("commit");
+    r.ok("save");
+    assert_eq!(copies(&r), 0);
+    let committed = files(&r);
+    r.reboot();
+    assert_eq!(files(&r), committed);
+}
+
+/// Nor may a commit that fails leave copies behind.
+#[test]
+fn a_failed_first_commit_keeps_no_copies() {
+    let Some(mut r) = rig() else { return };
+    fs::remove_file(r.env.paths.boot_file()).unwrap();
+    r.ok("configure");
+    r.ok("import configuration");
+    r.fake.reload_fails.store(true, Ordering::SeqCst);
+    r.err("commit");
+    let left = fs::read_dir(r.env.paths.original()).map_or(0, |d| d.count());
+    assert_eq!(left, 0);
+}
+
 #[test]
 fn a_broken_boot_file_falls_back_to_the_previous_one() {
     let Some(r) = rig() else { return };

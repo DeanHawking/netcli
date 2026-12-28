@@ -1,17 +1,24 @@
 //! The interfaces of the tree, as netifd needs to know them.
 use crate::config::address::Cidr;
 use crate::config::interfaces::is_port;
-use crate::config::tree::{at, instances, values, Node};
+use crate::config::tree::{at, instances, value, values, Node};
 use crate::uci::Section;
 
 /// What an interface is made of.
 #[derive(Clone, Copy, PartialEq)]
 pub enum InterfaceKind<'a> {
     Ethernet,
-    Bridge { vlan_aware: bool },
-    Vlan { parent: &'a str, vid: &'a str },
+    Bridge {
+        vlan_aware: bool,
+    },
+    Vlan {
+        parent: &'a str,
+        vid: &'a str,
+    },
     Pppoe,
     Wireguard,
+    /// The network that a radio offers or joins.
+    Wireless,
 }
 
 impl InterfaceKind<'_> {
@@ -23,7 +30,7 @@ impl InterfaceKind<'_> {
 
 /// An interface of the tree.
 pub struct Interface<'a> {
-    /// `eth0`, `eth0.10`, `br0`, `br0.10`, `pppoe0`, `wg0`
+    /// `eth0`, `eth0.10`, `br0`, `br0.10`, `pppoe0`, `wg0`, `wlan0`
     pub name: String,
     pub path: String,
     pub config: &'a Node,
@@ -58,7 +65,7 @@ pub fn interfaces(tree: &Node) -> Vec<Interface<'_>> {
     let members = members(tree);
     let is_member = |name: &str| members.iter().any(|m| m.port == name);
     let mut found = Vec::new();
-    for word in ["ethernet", "bridge", "pppoe", "wireguard"] {
+    for word in ["ethernet", "bridge", "pppoe", "wireguard", "wireless"] {
         for (name, config) in instances(tree, &format!("interfaces {word}")) {
             let disabled = config.get("disable").is_some();
             let vlan_aware = config.get("enable-vlan").is_some();
@@ -71,7 +78,8 @@ pub fn interfaces(tree: &Node) -> Vec<Interface<'_>> {
                     "ethernet" => InterfaceKind::Ethernet,
                     "bridge" => InterfaceKind::Bridge { vlan_aware },
                     "pppoe" => InterfaceKind::Pppoe,
-                    _ => InterfaceKind::Wireguard,
+                    "wireguard" => InterfaceKind::Wireguard,
+                    _ => InterfaceKind::Wireless,
                 },
                 member: is_member(name),
                 disabled,
@@ -165,6 +173,17 @@ pub struct Member<'a> {
     pub port: &'a str,
     pub config: &'a Node,
     pub vlan_aware: bool,
+}
+
+impl Member<'_> {
+    /// The interface of the bridge that a WiFi network is in: netifd cannot tag
+    /// its VLANs.
+    pub fn network(&self) -> String {
+        match value(self.config, "native-vlan") {
+            Some(vid) if self.vlan_aware && vid != "1" => format!("{}.{vid}", self.bridge),
+            _ => self.bridge.into(),
+        }
+    }
 }
 
 /// The ports of all bridges.

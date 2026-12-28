@@ -4,7 +4,7 @@ use super::text::{from_text, to_text};
 use super::tree::Node;
 use std::fs;
 use std::io::{self, Write};
-use std::os::unix::fs::OpenOptionsExt;
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
 pub fn load(schemas: &'static [Schema], path: &Path) -> Result<Node, String> {
@@ -49,19 +49,23 @@ pub fn beside(path: &Path, suffix: &str) -> PathBuf {
 pub fn replace(path: &Path, data: &[u8], mode: u32) -> io::Result<()> {
     let tmp = beside(path, ".netcli-new");
     remove(&tmp)?;
-    let mut file = fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(mode)
-        .open(&tmp)?;
-    file.write_all(data)?;
-    file.sync_all()?;
-    fs::rename(&tmp, path)?;
+    let written = write_new(&tmp, data, mode).and_then(|()| fs::rename(&tmp, path));
+    // on a full disk its space is needed
+    written.inspect_err(|_| drop(remove(&tmp)))?;
     // the rename itself is only on disk once the directory is
     match path.parent() {
         Some(dir) if dir != Path::new("") => fs::File::open(dir)?.sync_all(),
         _ => fs::File::open(".")?.sync_all(),
     }
+}
+
+fn write_new(path: &Path, data: &[u8], mode: u32) -> io::Result<()> {
+    let mut options = fs::OpenOptions::new();
+    let mut file = options.write(true).create_new(true).mode(mode).open(path)?;
+    // whatever the umask of the user is
+    file.set_permissions(fs::Permissions::from_mode(mode))?;
+    file.write_all(data)?;
+    file.sync_all()
 }
 
 /// Removes a file that may be missing.
@@ -77,7 +81,20 @@ mod tests {
     use super::*;
     use crate::config::schema::walk;
     use crate::features::REGISTRY;
-    use std::os::unix::fs::PermissionsExt;
+
+    #[test]
+    fn a_failed_write_leaves_nothing() {
+        let dir = std::env::temp_dir().join(format!("netcli-failed-{}", std::process::id()));
+        // a directory cannot be replaced by a file
+        fs::create_dir_all(dir.join("target")).unwrap();
+        assert!(replace(&dir.join("target"), b"x", 0o644).is_err());
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
+        // every bit of the mode counts, also those that the umask takes
+        replace(&dir.join("file"), b"x", 0o666).unwrap();
+        let mode = fs::metadata(dir.join("file")).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o666);
+        fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn save_is_private_keeps_the_previous_version_and_loads_back() {

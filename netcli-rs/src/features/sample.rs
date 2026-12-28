@@ -11,7 +11,7 @@ use crate::config::schema::{flag, leaf, multi, node, tag, Schema};
 use crate::config::tree::{instances, value, values, Node};
 use crate::output::Done;
 use crate::registry::{Feature, Registry};
-use crate::uci::{owned, Edits, Package, Section};
+use crate::uci::{owned, Edits, Import, Options, Package, Present, Section, Settings};
 use std::sync::LazyLock;
 
 /// What Tab offers comes from the configuration.
@@ -90,6 +90,20 @@ fn advice(outcome: &Outcome) -> Vec<String> {
         .collect()
 }
 
+fn import(present: &Present, into: &mut Import) {
+    for s in present.sections("sample") {
+        let o = Options::of(s);
+        let mut settings = Settings::default();
+        for tag in o.all("tag") {
+            settings.add(&format!("sample name {} tag", s.id), tag);
+        }
+        match into.set(&settings) {
+            Ok(()) => into.notes.keep_rest("sample", &o),
+            Err(why) => into.notes.keep("sample", s, &why),
+        }
+    }
+}
+
 const FEATURE: Feature = Feature {
     commands: COMMANDS,
     tree: TREE,
@@ -102,6 +116,7 @@ const FEATURE: Feature = Feature {
         reboot: false,
     }],
     advice,
+    import,
     ..Feature::NONE
 };
 
@@ -150,6 +165,28 @@ fn a_feature_takes_part_in_a_commit() {
     fs::remove_file(&file).unwrap();
     r.reboot();
     assert_eq!(r.uci("sample", "netcli_a", "interface"), "eth0");
+}
+
+#[test]
+fn a_feature_imports_its_file() {
+    let Some(r) = rig_of(&WITH_SAMPLE) else {
+        return;
+    };
+    fs::remove_file(r.env.paths.boot_file()).unwrap();
+    let text = "config queue 'a'\n\tlist tag 'x'\n\toption odd '1'\n\nconfig queue 'too_long_a_name'\n\toption tag 'y'\n";
+    fs::write(r.env.paths.uci("sample"), text).unwrap();
+    install(&r);
+    let mut r = r;
+    r.ok("configure");
+    let out = r.ok("import configuration");
+    assert!(out.contains("sample.a: odd\n"), "{out}");
+    assert!(out.contains("sample.too_long_a_name: "), "{out}");
+    // 'interface' is missing
+    assert!(out.contains("until you correct it"), "{out}");
+    assert!(r
+        .ok("compare commands")
+        .contains("set sample name a tag 'x'"));
+    assert_eq!(r.file("sample"), text);
 }
 
 #[test]

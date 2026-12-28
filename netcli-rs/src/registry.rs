@@ -7,7 +7,7 @@ use crate::apply::{Advice, Check, File, Need, Parts, Rewrite, Service};
 use crate::cli::command::{Command, CommandRegistry};
 use crate::commands;
 use crate::config::schema::{merged, Schema};
-use crate::uci::Package;
+use crate::uci::{Import, Package, Present};
 
 /// What one area of the router adds. Fields that it does not need come from
 /// `Feature::NONE`.
@@ -28,6 +28,8 @@ pub struct Feature {
     pub rewrite: Rewrite,
     pub check: Check,
     pub advice: Advice,
+    /// Reads the settings that OpenWrt has into the tree.
+    pub import: fn(&Present, &mut Import),
 }
 
 impl Feature {
@@ -41,6 +43,7 @@ impl Feature {
         rewrite: |_| Ok(()),
         check: |_, _, _| Ok(()),
         advice: |_| Vec::new(),
+        import: |_, _| {},
     };
 }
 
@@ -68,6 +71,7 @@ impl Registry {
                 rewrite: features.iter().map(|f| f.rewrite).collect(),
                 check: features.iter().map(|f| f.check).collect(),
                 advice: features.iter().map(|f| f.advice).collect(),
+                import: features.iter().map(|f| f.import).collect(),
             },
         }
     }

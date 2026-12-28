@@ -1,5 +1,5 @@
 //! What Tab and `?` offer, from the same descriptions that the parser uses.
-use super::command::{CommandRegistry, Mode, Rest, Token};
+use super::command::{Command, CommandRegistry, Mode, Rest, Token};
 use super::options::{self, Options};
 use super::parser::fitting;
 use crate::config::interfaces::configured;
@@ -42,7 +42,14 @@ pub struct Place<'a> {
 /// come next.
 pub fn next_entries(registry: &CommandRegistry, place: &Place, words: &[&str]) -> Vec<Entry> {
     let mut out = Vec::new();
-    for cmd in fitting(registry, place.mode, words).unwrap_or_default() {
+    let commands = fitting(registry, place.mode, words).unwrap_or_default();
+    // a word that only leads to one command is described by it
+    let next = |c: &Command| match c.tokens.get(words.len()) {
+        Some(Token::Literal(word)) => Some(*word),
+        _ => None,
+    };
+    let is_only = |word| commands.iter().filter(|c| next(c) == Some(word)).count() == 1;
+    for cmd in &commands {
         let last = cmd.tokens.len() - 1;
         if let Token::Rest(rest) = cmd.tokens[last] {
             if words.len() >= last {
@@ -60,7 +67,11 @@ pub fn next_entries(registry: &CommandRegistry, place: &Place, words: &[&str]) -
             || (words.len() + 1 == last && !matches!(cmd.tokens[last], Token::Literal(_)));
         match &cmd.tokens[words.len()] {
             Token::Literal(word) => {
-                let help = if complete { cmd.help } else { "..." };
+                let help = if complete || is_only(*word) {
+                    cmd.help
+                } else {
+                    "..."
+                };
                 add(&mut out, Entry::new(word, help));
             }
             Token::Param { ty, .. } => {
@@ -102,6 +113,7 @@ fn existing_interfaces(place: &Place, ty: ParamType) -> Vec<String> {
             | ParamType::BridgeName
             | ParamType::PppoeName
             | ParamType::WireguardName
+            | ParamType::WirelessName
             | ParamType::InterfaceName
     );
     if !is_interface {
@@ -361,10 +373,12 @@ mod tests {
         assert_eq!(
             words,
             [
+                "ash",
                 "connect",
                 "disconnect",
                 "generate",
                 "monitor",
+                "nslookup",
                 "ping",
                 "poweroff",
                 "reboot",
@@ -372,13 +386,27 @@ mod tests {
                 "renew",
                 "reset",
                 "restart",
+                "scp",
                 "show",
-                "traceroute"
+                "ssh",
+                "top",
+                "traceroute",
+                "wget"
             ]
         );
         let mut words = labels(C, &[], &["run", "show", "system"]);
         words.retain(|w| w != "image");
-        assert_eq!(words, ["commit", "json"]);
+        assert_eq!(
+            words,
+            [
+                "commit",
+                "connections",
+                "json",
+                "processes",
+                "storage",
+                "wireless"
+            ]
+        );
     }
 
     #[test]

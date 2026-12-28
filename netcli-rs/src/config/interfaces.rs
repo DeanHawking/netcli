@@ -3,11 +3,12 @@ use super::tree::Node;
 use std::collections::BTreeMap;
 
 /// Prefixes of interface names and where the configuration has them.
-const KINDS: [(&str, &str); 4] = [
+const KINDS: [(&str, &str); 5] = [
     ("br", "bridge"),
     ("eth", "ethernet"),
     ("pppoe", "pppoe"),
     ("wg", "wireguard"),
+    ("wlan", "wireless"),
 ];
 
 /// Names that OpenWrt gives to Ethernet ports, also with a number behind them.
@@ -44,6 +45,10 @@ pub fn kind_of(name: &str) -> Option<&'static str> {
     Some(kind)
 }
 
+pub fn is_wireless(name: &str) -> bool {
+    kind_of(name) == Some("wireless")
+}
+
 /// The interfaces of the configuration, VLANs included.
 pub fn configured(tree: &Node) -> BTreeMap<String, &Node> {
     let mut found = BTreeMap::new();
@@ -77,5 +82,6 @@ mod tests {
             assert!(!is_port(name), "{name}");
         }
         assert_eq!(kind_of("br0"), Some("bridge"));
+        assert!(is_wireless("wlan0") && !is_wireless("lan0"));
     }
 }

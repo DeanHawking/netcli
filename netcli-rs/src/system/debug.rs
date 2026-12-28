@@ -55,7 +55,7 @@ impl<R: Runner> Runner for Traced<R> {
         self.0.page(text)
     }
 
-    fn ask(&self, question: &str) -> Option<String> {
+    fn ask(&self, question: &str) -> Result<String, String> {
         self.0.ask(question)
     }
 

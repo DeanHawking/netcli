@@ -2,6 +2,84 @@
 
 Versions follow [Semantic Versioning](https://semver.org). Until 1.0, a new minor version may change the configuration format.
 
+## 0.12.0 - 2026-12-27
+
+**Before the update remove LuCI**: `apk del $(apk info | grep -E '^(luci|liblucihttp|rpcd-mod-luci|uhttpd)')`. The package refuses to be installed next to it, because both write the same files.
+
+- WiFi: `interfaces wireless` with name, encryption, clients kept from each other, in a bridge or with an address of its own; as an access point or as the client of another router. `system wireless` has the country and channel, width and power of each radio.
+- `show system wireless`, `show interfaces wireless` with `info`, `stations` and `scan`.
+- `import configuration` takes over the WiFi of OpenWrt. A firewall with a WiFi client in one of its zones is imported now, too.
+- `router/models/` describes images of OpenWrt with NetCLI and only the packages that a model needs. The first is `qemu`, a virtual machine.
+
+## 0.11.2 - 2026-12-27
+
+- A restart after the first `commit` without `save`, or before its `confirm`, brings back the settings of OpenWrt. They stayed changed while the configuration of NetCLI was empty, and importing them again could lose the firewall.
+
+## 0.11.1 - 2026-12-27
+
+- The archive with the packages has `try.sh`, which starts a plain OpenWrt in QEMU with the package. Without `config.boot` next to it, it copies only the package.
+- What an own x86 image needed is gone: package list, files for the first boot, scripts. The configuration to start with is `tests/config.boot` now.
+
+`import configuration`, tested with thousands of random changes of OpenWrt's files:
+
+- A bridge that another device builds on, for example a macvlan, keeps its name and stays in OpenWrt. It got another name, and the device lost its connection.
+- `gateway` and `ip6addr` of an interface that is not static have no effect in OpenWrt and are not imported any more. `metric` of a static one becomes the distance of its default route.
+- Two PPPoE connections on one port keep their two sections. The second one was started twice.
+- WireGuard peers made by LuCI are imported: with the private key that it keeps for the QR code, with the address of a host in `allowed_ips`, and with equal names.
+- A disabled network that is imported is also in its firewall zone and keeps its DHCP server.
+- Several values where NetCLI has one are named. All but the first got lost without a word.
+- Hosts with the same address, a second DHCP server for a network and equal routes are in the right list: some were said to stay but ended with `commit`.
+- `commit` only replaces a host name of OpenWrt that says exactly the same.
+
+## 0.11.0 - 2026-12-27
+
+- `import configuration` in configuration mode makes a configuration of what OpenWrt or LuCI has set up: network, firewall, NAT, DHCP, DNS, system. Nothing changes until `commit`. What NetCLI does not understand is left out and listed, apart by whether it ends with the commit or goes on working.
+- `configure` tells about it while the configuration is empty.
+- A commit does not leave routes, DHCP hosts and names of OpenWrt twice when the configuration has the same ones. The DNS server did not start with an address given twice.
+- A bridge without ports that OpenWrt has, for example of a guest WiFi, is replaced by the bridge with the same address.
+
+## 0.10.0 - 2026-12-27
+
+- NetCLI comes as a package for OpenWrt only. No x86 image is built any more; its code stays.
+- The package is tested on the OpenWrt that openwrt.org publishes, with everything that was tested on the image before: firewall, PPPoE, IPv6, WireGuard, the recipes.
+- A tag puts the code on GitHub, and does not depend on an earlier build.
+
+## 0.9.3 - 2026-12-27
+
+- When NetCLI's firewall replaces that of OpenWrt, `commit` names networks that are left out, for example of a guest WiFi: they lost their connection without a word.
+- `docs/home-router.md` tells how to set up a guest WiFi.
+- The tests of the package connect a WiFi client, with WPA3.
+
+## 0.9.2 - 2026-12-27
+
+- A commit that changes the host name tells that the prompt shows it after the next login.
+
+## 0.9.1 - 2026-12-27
+
+- `commit-confirm` in a session that was open during an update of NetCLI did not start the timer that undoes the commit, and did not say so.
+- Ctrl-C and Ctrl-D at a question stop the command. `add system image` took them for an answer and went on, with Ctrl-C without copying the configuration.
+- Ctrl-Z cannot stop a commit halfway any more.
+- `ssh router command` and `scp` work with file names that are not UTF-8.
+- `netcli --version` and other output does not crash when nobody reads it.
+- Files that a commit writes have the right permissions whatever the umask is, and a failed write leaves no temporary file on a full disk.
+- `| strip-private` does not crash on very long words.
+- An image cannot be renamed to `OpenWrt`; it was listed under its version then.
+
+## 0.9.0 - 2026-12-27
+
+- `netcli --autostart` opens NetCLI when root logs in, `netcli --no-autostart` the shell. Both work on home routers, too.
+- If NetCLI is missing after an update of OpenWrt, the login opens the shell; in 0.8.0 nobody could log in then.
+- `netcli --help`.
+
+## 0.8.0 - 2026-12-27
+
+- In the image, root gets NetCLI at login instead of `ash`; the new command `ash` opens the shell. Commands over SSH and `scp` to the router work as before. The package for home routers does not change the login.
+- New commands: `ssh`, `scp`, `wget`, `nslookup`, `top`, `show system connections`, `show system processes` and `show system storage`.
+
+## 0.7.2 - 2026-12-26
+
+- A release publishes what was built and tested on `main` and builds nothing again. The program is the same as in 0.7.0.
+
 ## 0.7.1 - 2026-12-26
 
 - The packages for home routers come in one archive, `netcli-<version>-packages.zip`, instead of 16 files.

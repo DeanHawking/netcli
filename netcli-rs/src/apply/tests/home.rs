@@ -88,6 +88,48 @@ fn new_sections_do_not_take_the_names_of_openwrt() {
 }
 
 #[test]
+fn networks_that_the_new_firewall_leaves_out_are_named() {
+    let Some(mut r) = home_rig() else { return };
+    let guest = "
+config interface 'guest'
+	option proto 'static'
+	option ipaddr '192.168.50.1/24'
+
+config interface 'wan6'
+	option device '@wan'
+	option proto 'dhcpv6'
+";
+    let zone = "
+config zone
+	option name 'lan'
+	list network 'lan'
+
+config zone
+	option name 'guest'
+	option network 'guest wan6 gone'
+";
+    let add = |package, text: &str| {
+        let file = r.env.paths.uci(package);
+        fs::write(&file, fs::read_to_string(&file).unwrap() + text).unwrap();
+    };
+    add("network", guest);
+    add("firewall", zone);
+    BRIDGE.iter().for_each(|line| drop(r.ok(line)));
+    r.ok("set interfaces ethernet wan address dhcp");
+    assert!(!r.ok("commit").contains("not in the configuration"));
+    r.ok("set firewall ipv4 input filter default-action drop");
+    r.ok("set firewall ipv4 input filter rule 10 action accept");
+    r.ok("set firewall ipv4 input filter rule 10 inbound-interface name br0");
+    let told = |out: String| out.matches("is not in the configuration").count();
+    let out = r.ok("commit");
+    assert!(out.contains("network 'guest' is not in"), "{out}");
+    assert_eq!(told(out), 1);
+    // still so when the zone has been switched off
+    r.ok("set system host-name other");
+    assert_eq!(told(r.ok("commit")), 1);
+}
+
+#[test]
 fn protocols_that_are_not_installed_are_refused() {
     let Some(mut r) = home_rig() else { return };
     let script = r.env.paths.root.join("lib/netifd/proto/wireguard.sh");

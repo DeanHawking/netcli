@@ -7,6 +7,8 @@
 //! - `health.rs`: checks that they work
 //! - `archive.rs`: earlier configurations and who made them
 //! - `confirm.rs`: `commit-confirm`
+//! - `import.rs`: a first tree from what OpenWrt is set to
+//! - `original.rs`: the files from before the first commit
 //!
 //! The configuration exists as
 //!
@@ -15,12 +17,15 @@
 //! - `archive`: the running tree and earlier ones
 //! - `pending`, in memory: how to undo an unconfirmed commit
 //!
-//! What is in memory may be lost at a reboot, which applies the saved tree.
+//! What is in memory may be lost at a reboot, which applies the saved tree. If
+//! there is none, it brings back the files from before the first commit.
 mod archive;
 mod confirm;
 mod files;
 mod health;
+mod import;
 mod needs;
+mod original;
 mod parts;
 mod reload;
 #[cfg(test)]
@@ -122,7 +127,11 @@ impl System<'_> {
     pub fn save(&self, path: &Path) -> R<()> {
         let _lock = self.lock()?;
         self.refuse_while_pending("save")?;
-        file::save(self.schemas(), &self.running()?, path)
+        file::save(self.schemas(), &self.running()?, path)?;
+        match path == self.paths().boot_file() {
+            true => self.drop_original(),
+            false => Ok(()),
+        }
     }
 
     /// The console works before the init hook has run, which would undo a
@@ -170,6 +179,7 @@ impl System<'_> {
         if let Err(e) = self.put_in_place(&old, new, &changes, minutes, &archived) {
             let _ = fs::remove_file(archived);
             let _ = remove_dir(&self.paths().pending());
+            self.drop_unchanged();
             return Err(e);
         }
         match self.activate(&changes, &stopped) {
@@ -228,6 +238,7 @@ impl System<'_> {
         let _ = fs::remove_file(archived);
         // the timer of a commit-confirm ends without it
         let _ = remove_dir(&self.paths().pending());
+        self.drop_unchanged();
         match self.activate(&changes, stopped) {
             Ok(_) => "The last working configuration is in effect again.".into(),
             Err(e) => format!("The last working configuration was restored, but {e}"),
@@ -243,6 +254,7 @@ impl System<'_> {
         minutes: Option<u32>,
         archived: &Path,
     ) -> R<()> {
+        self.keep_original(changes)?;
         if let Some(minutes) = minutes {
             // before the first change: whatever goes wrong from here on, even
             // this process dying, is undone
@@ -272,8 +284,10 @@ impl System<'_> {
         at(&booted, fs::write(&booted, ""))?;
         let boot = self.paths().boot_file();
         if !boot.exists() {
-            return Ok(());
+            let restored = self.restore_original();
+            return restored.inspect_err(|e| self.log(e));
         }
+        self.drop_original()?;
         let tree = file::load(self.schemas(), &boot).or_else(|e| {
             let prev = file::load(self.schemas(), &file::beside(&boot, ".prev"));
             if prev.is_ok() {

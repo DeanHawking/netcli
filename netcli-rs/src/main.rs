@@ -7,6 +7,7 @@ mod commands;
 mod config;
 mod console;
 mod features;
+mod login;
 mod output;
 mod registry;
 mod session;
@@ -24,9 +25,9 @@ mod tests {
     use std::path::{Path, PathBuf};
 
     /// From the lowest layer to the highest. Each only uses those before it.
-    const LAYERS: [&str; 13] = [
+    const LAYERS: [&str; 14] = [
         "output", "system", "config", "cli", "show", "uci", "apply", "commands", "registry",
-        "session", "features", "console", "app",
+        "session", "features", "login", "console", "app",
     ];
 
     fn sources(dir: &Path, found: &mut Vec<PathBuf>) {

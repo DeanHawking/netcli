@@ -2,16 +2,9 @@
 
 **A small, keyboard-driven command-line interface for administering OpenWrt routers.**
 
-OpenWrt NetCLI is an experimental network-appliance project built around a Rust CLI and a minimal OpenWrt x86-64 image. Its goal is to make common router administration tasks easier to inspect, repeat, automate, and recover from—using a local serial console or SSH instead of requiring a web interface.
+OpenWrt NetCLI is an experimental network-appliance project built around a Rust CLI. Its goal is to make common router administration tasks easier to inspect, repeat, automate, and recover from—using a local serial console or SSH instead of requiring a web interface.
 
-It comes in two parts, built from the same code:
-
-| | For | What you get |
-| --- | --- | --- |
-| [`kvm/`](kvm) | x86-64 computers and virtual machines | an image of the whole system, two versions side by side |
-| [`router/`](router) | home routers that run OpenWrt 25.12: ARM, MIPS, x86-64 | a package that is added to OpenWrt: [docs/home-router.md](docs/home-router.md) |
-
-What follows describes the image. The package has everything except the commands for images and the factory reset; ports are called `lan1` or `wan` there instead of `eth0`.
+It is a package for routers and virtual machines that run OpenWrt 25.12, on ARM, MIPS and x86-64. OpenWrt itself stays as it is, without its web interface LuCI: [docs/home-router.md](docs/home-router.md) tells how to install it.
 
 The project is open to contributors. Help with testing, command design, documentation, compatibility, and recovery testing is welcome.
 
@@ -22,9 +15,9 @@ The project is open to contributors. Help with testing, command design, document
 - Provide a clear, keyboard-driven CLI for common OpenWrt administration tasks.
 - Make configuration changes inspectable before they are applied.
 - Make changes safe: a candidate configuration, `commit` as a whole, rollback and time-limited confirmed commits.
-- Keep the installed image small by omitting LuCI and its web-server packages from the configured image package list.
+- Keep the package small, so that it fits into the flash of a home router.
 - Keep the CLI maintainable: command grammar, help, completion, parsing, execution, and tests share a structured command registry.
-- Build and test the Rust CLI and OpenWrt image through CI.
+- Build the packages and test them on a plain OpenWrt through CI.
 
 ## Features
 
@@ -40,11 +33,7 @@ The project is open to contributors. Help with testing, command design, document
 ### Operational commands
 
 ```text
-add system image <file | URL> [now]
-delete system image <name> [now]
-rename system image <name> to <name>
-set system image default-boot <name>
-show system image
+ash
 configure
 connect | disconnect interface <pppoeN>
 exit | logout
@@ -52,6 +41,7 @@ generate pki wireguard key-pair [install interface <wgN>]
 generate pki wireguard preshared-key
 monitor log
 monitor traffic interface <name> [filter "..." | save <file> | dump | hexdump | numeric | verbose]
+nslookup <host> [<server>]
 ping <host> [adaptive] [count <n>] [deadline <s>] [interface <name>] [interval <s>] [ipv4] [ipv6]
             [quiet] [size <bytes>] [source-address <ip>] [ttl <n>]
 poweroff [now]
@@ -59,8 +49,8 @@ reboot [now]
 release | renew dhcp | dhcpv6 interface <name>
 reset conntrack [now]
 reset dns forwarding all
-reset system factory-default [now]
 restart dhcp server | dhcpv6 server | dns forwarding | ntp | router-advert | ssh
+scp <from> <to> [identity <file>] [port <n>] [recursive]
 show arp [interface <name>]
 show configuration [commands]
 show conntrack table ipv4 | ipv6
@@ -79,11 +69,22 @@ show ip | ipv6 route
 show log
 show nat source rules
 show nat destination rules
-show system [json]
+show system [connections | json | processes | storage]
 show version
+ssh [<user>@]<host> [identity <file>] [port <n>] [source-address <ip>]
+top
 traceroute <host> [bypass] [do-not-fragment] [first-ttl <n>] [interface <name>] [no-resolve] [port <n>]
                   [source-address <ip>] [tos <n>] [ttl <n>]
+wget <URL> [to <file>]
 ```
+
+### Logging in
+
+`netcli` in the shell starts NetCLI. After `netcli --autostart` root gets it at login, on the console and over SSH. `ash` opens the shell of OpenWrt, and `exit` comes back. `ssh router <command>` runs the command in the shell, and `scp -O` copies files, as with any OpenWrt.
+
+`netcli --no-autostart` in the shell opens the shell at login instead, also after an update, and `netcli --autostart` goes back to NetCLI. If NetCLI is missing, as after installing an OpenWrt without it, the login opens the shell by itself.
+
+If the console of NetCLI does not work, `ssh -t root@router ash -l` gets past it. If the program does not start at all, the failsafe mode of OpenWrt opens the shell.
 
 ### Configuration mode
 
@@ -117,6 +118,7 @@ root@router# exit discard
 - `rollback <n>` — load the configuration from before the last *n* commits into the candidate; `commit` applies it. The last 20 are kept.
 - `save [file]` — write the running configuration, by default to `/etc/netcli/config.boot`, which is applied at boot. The previous version is kept as `config.boot.prev`, or as `config.boot.unreadable` if NetCLI could not read it.
 - `load [file]`, `merge <file>` — replace the candidate by a file, or add the file to it.
+- `import configuration` — fill the empty candidate with the settings of OpenWrt; what NetCLI does not understand is left out and listed.
 - `exit discard` — leave with uncommitted changes; a plain `exit` refuses to.
 
 `?` shows help as soon as it is typed. Inside quotes it is an ordinary character. Several lines can be pasted at once.
@@ -141,6 +143,8 @@ The tree currently covers:
 | `interfaces bridge` | the same, `member interface`, `enable-vlan`, `stp`; per member `allowed-vlan`, `native-vlan` |
 | `interfaces pppoe` | `source-interface`, `authentication`, `no-peer-dns`, `default-route-distance`, `mtu`, `ip adjust-mss` and more; `?` lists all |
 | `interfaces wireguard` | `address`, `port`, `private-key`, `mtu`, `fwmark`; per `peer`: `public-key`, `preshared-key`, `allowed-ips`, `address`, `port`, `persistent-keepalive`, `disable` |
+| `interfaces wireless` | WiFi networks: `ssid`, `radio`, `security` (WPA2, WPA3, OWE), `type` (access point or station), `address` or a bridge, `isolate-stations`, `disable-broadcast-ssid` |
+| `system wireless` | `country-code`; per `radio`: `band`, `channel`, `channel-width`, `transmit-power`, `disable` |
 | IPv6 on interfaces | static addresses, `address dhcpv6`, `ipv6 address autoconf`, `dhcpv6-options pd 0` (prefix delegation) |
 | `system` | `host-name`, `name-server`, `static-host-mapping`, `time-zone` |
 | `system login user root` | `authentication`: `plaintext-password`, `encrypted-password`, `public-keys` |
@@ -163,55 +167,15 @@ The tree currently covers:
 
 #### First steps
 
-**The first port, `eth0`, is the WAN (DHCP, closed from outside); `eth1` is the LAN (192.168.1.1, DHCP server).** A computer with a single port has only the WAN: configure it from the console.
+After the package is installed, the router works as before; [docs/home-router.md](docs/home-router.md) tells how to take over its network and firewall.
 
-Connect the provider to `eth0` and a computer to `eth1`, and the internet works, over IPv6 too if the provider has it. The firewall is short: what comes from the interface group `LAN` is accepted, and so are the answers to it; everything else is dropped, `ping` from the WAN too. Another inside network needs one more line:
+[`tests/config.boot`](tests/config.boot) is a configuration to start with: `eth0` is the WAN (DHCP, closed from outside), `eth1` the LAN (192.168.1.1, DHCP server). The firewall is short: what comes from the interface group `LAN` is accepted, and so are the answers to it; everything else is dropped, `ping` from the WAN too. Another inside network needs one more line:
 
 ```text
 set firewall group interface-group LAN interface eth2
 ```
 
-`delete firewall` opens the router to the WAN.
-
-The factory configuration does no more than that on purpose. [docs/recipes.md](docs/recipes.md) has the rest, ready to copy: passwords, PPPoE, port forwarding, a guest network, WireGuard, firewall zones, flow offloading and more.
-
-**The image has no root password.** Set one, and your SSH key, before connecting the router to anything:
-
-```text
-set system login user root authentication plaintext-password 'my password'
-set system login user root authentication public-keys me@laptop type ssh-ed25519
-set system login user root authentication public-keys me@laptop key AAAAC3Nz...
-commit
-save
-```
-
-`commit` replaces the password by its hash; the plain text is not stored.
-
-#### Updating and resetting
-
-```text
-add system image http://192.168.1.50/openwrt-x86-64-generic-squashfs-combined.img.gz
-```
-
-installs a second image next to the running one. It asks whether to copy the saved configuration with the SSH host keys, and whether the new image starts by default. Nothing changes until `reboot`.
-
-| Command | |
-| --- | --- |
-| `show system image` | the installed images, the default one and the running one |
-| `set system image default-boot <name>` | which one starts next time |
-| `rename system image <name> to <name>` | |
-| `delete system image <name> [now]` | not the running or the default one |
-
-- If the new image does not work, choose the old one in the boot menu on the screen or the serial console (5 seconds), or with `set system image default-boot`. The router does not go back by itself.
-- Each image has its own configuration. What you change in one is not in the other.
-- There is room for two. The next `add system image` replaces the one that is not running, and asks first.
-- Packages and files installed by hand stay in their image.
-- The disk needs about 240 MB; the second partition is made when it is needed, so a router installed with an earlier version need not be installed again. On a smaller disk, or with an EFI image, use OpenWrt's `sysupgrade` in the shell, which replaces the running image.
-
-Two ways back to the beginning:
-
-- `load /rom/etc/netcli/config.boot` and `commit` bring back the factory configuration only. Passwords and SSH keys stay, and nothing is lost until `commit`.
-- `reset system factory-default` runs OpenWrt's `firstboot`: everything that was ever changed is erased, and **root has no password again**.
+`delete firewall` opens the router to the WAN. [docs/recipes.md](docs/recipes.md) has the rest, ready to copy: passwords, PPPoE, port forwarding, a guest network, WireGuard, firewall zones, flow offloading and more.
 
 #### Limits of OpenWrt
 
@@ -224,16 +188,16 @@ OpenWrt's firewall (fw4) cannot do everything that the tree can say. NetCLI refu
 - `log` and `limit` go into the rule set, not into the rule that jumps there.
 - A rule cannot combine a period (`startdate`, `stopdate`) with hours of the day: `nft` crashes when it lists such a rule.
 - IPv6 neighbour discovery and the router's own DHCPv6 client are allowed even where the default is to drop.
-- Flow offloading takes a `flowtable` and a rule with `action offload` in `forward filter`. fw4 has one switch for all established TCP and UDP connections, so the flowtable must list every interface that is in a zone (for PPPoE, it or its `source-interface`), the rule can have no other conditions, and IPv4 and IPv6 are offloaded together. WireGuard is never offloaded, and without firewall zones nothing is, so the factory configuration needs zones for it. `offload hardware` falls back to software if the hardware cannot do it. `show firewall` does not count offloaded packets.
+- Flow offloading takes a `flowtable` and a rule with `action offload` in `forward filter`. fw4 has one switch for all established TCP and UDP connections, so the flowtable must list every interface that is in a zone (for PPPoE, it or its `source-interface`), the rule can have no other conditions, and IPv4 and IPv6 are offloaded together. WireGuard is never offloaded, and without firewall zones nothing is, so the configuration to start with needs zones for it. `offload hardware` falls back to software if the hardware cannot do it. `show firewall` does not count offloaded packets.
 - Not supported: domain and dynamic groups, GeoIP, `recent`, TCP flags, bridge firewall, `prerouting`.
 
-- There are at most two images. `add system image` does not ask for a name: it is the version, and `rename system image` changes it. There is no `show system image details`, and no `vrf` or `username` for the download.
 - PPPoE has no `connect-on-demand`, `idle-timeout` or `holdoff`: see DEVELOPMENT.md.
 - `rollback` needs no reboot, so it is the same as `rollback-soft`.
 - `load`, `save` and `merge` only take files on the router, no URLs.
 - `show interfaces` has no column for the VRF, `show conntrack table` none for the zone and the ID.
 - `release dhcp` stops the client until `renew dhcp` or a reboot; a commit does not start it. `disconnect` does the same to PPPoE until `connect`.
 - The DHCP server and the DNS server are one program (dnsmasq), and so are the DHCPv6 server and the router advertisements (odhcpd): `restart` always restarts both.
+- WiFi has no RADIUS server (WPA Enterprise), mesh or fast roaming. A network with such options that OpenWrt has stays as it is.
 - `ping` and `traceroute` have the options listed above, because OpenWrt's programs are smaller: no `do-not-fragment`, `flood`, `pattern`, `tos` or `vrf` for `ping`, no `icmp`, `tcp` or `udp` for `traceroute`, and `interval` takes whole seconds. `ping` takes either `interface` or `source-address`. In a script `ping` sends three packets unless `count` or `deadline` is given.
 - `root` is the only user. OpenWrt's SSH server knows the key types `ssh-ed25519`, `sk-ssh-ed25519@openssh.com` and `ssh-rsa`, and cannot be limited to a `listen-address`: use the firewall.
 - The log goes to one server, complete: there is no `facility` or `level`.
@@ -241,7 +205,7 @@ OpenWrt's firewall (fw4) cannot do everything that the tree can say. NetCLI refu
 
 ### Seeing what NetCLI does
 
-`netcli --debug` shows every program that NetCLI runs, the changes it makes in UCI, their outcome and duration. It also works with `--script FILE`. Passwords and keys are hidden, but look through the output before you publish it.
+`netcli --help` lists the arguments. `netcli --debug` shows every program that NetCLI runs, the changes it makes in UCI, their outcome and duration. It also works with `--script FILE`. Passwords and keys are hidden, but look through the output before you publish it.
 
 ### What `commit` checks
 
@@ -271,74 +235,74 @@ NetCLI writes `/etc/config` with `uci` and changes only what the tree describes:
 - Default routes learned by DHCP have metric 210, static ones 1, so a static default route wins.
 - DNS forwarding is always on for the local networks. Without `service dns forwarding name-server`, servers learned by DHCP are used along with `system name-server`.
 - An OpenWrt bridge with several ports (`br-lan` on routers with a switch) can only be replaced as a whole: configure all its ports in one `commit`. Ports used by protocols that NetCLI does not know are refused.
-- A WireGuard interface needs a firewall zone, or a place in the interface group `LAN` of the factory configuration, like any other, and its UDP port must be opened for the peers. `allowed-ips` makes no routes: add them with `protocols static route <network> interface wg0`.
-- PPPoE passwords and WireGuard private keys are readable in `config.boot` and in `show configuration`.
+- A WireGuard interface needs a firewall zone, or a place in the interface group `LAN` of the configuration to start with, like any other, and its UDP port must be opened for the peers. `allowed-ips` makes no routes: add them with `protocols static route <network> interface wg0`.
+- Passwords of PPPoE and WiFi and WireGuard private keys are readable in `config.boot` and in `show configuration`.
 - The address of a bridge moves between `eth0` and `br0` together with the OpenWrt interface (`lan`), so its other settings are kept.
 - With `enable-vlan`, the bridge itself is in VLAN 1. The kernel device with its address is `br0.1`, which `show interfaces` displays. A member needs `native-vlan 1` to reach it without a tag; a member without VLAN options carries nothing. At most 256 VLANs per bridge.
 - Password, SSH server, NTP, time zone and remote log stay as OpenWrt has them until the tree mentions them. After that, deleting `service ssh` or `service ntp` turns the service off.
 - With `system login user root` but no password in the tree, no password works. The serial console does not ask for one anyway. Deleting `system login` leaves password and keys as they are.
 - SSH keys added by other means are kept; `commit` reports how many there are.
 - `system sysctl parameter` takes the names of `sysctl`; Tab lists them. In names of interfaces `/` stands for the dot: `net.ipv4.conf.eth0/10.rp_filter`. `commit` refuses what the kernel does not have or does not accept. Deleting a setting brings back the value from before. The lines are at the end of `/etc/sysctl.conf`, below those that others wrote. Some settings change others, as `net.ipv4.conf.all.forwarding` does for every interface: set those of the interfaces, too, if they are to differ.
-- Changes made to these settings with `uci` or LuCI are replaced at the next `commit` or boot.
-
-### OpenWrt image
-
-- OpenWrt **25.12.7**, **x86 / x86-64** (`generic` profile)
-- A statically linked Rust `netcli` binary built for `x86_64-unknown-linux-musl`
-- The packages of `kvm/packages.txt`, without LuCI and its web server
-- The files of `files/` and `kvm/files/`
+- Changes made to these settings with `uci` are replaced at the next `commit` or boot.
 
 ## Repository layout
 
 ```text
 .
-├── netcli-rs/                        # the program, one for both parts
+├── netcli-rs/                        # the program
 │   └── src/features/                 # what the router can do, one directory each
-├── files/                            # what both install: init script, files to keep
-├── kvm/                              # the x86-64 image
-│   ├── files/                        # default configuration, first boot
-│   ├── packages.txt                  # packages in the image
-│   └── run-qemu.sh                   # runs a built image in QEMU
-├── router/                           # the package for home routers
+├── files/                            # init script, files that an update keeps
+├── router/                           # the package
 │   ├── build.sh                      # builds it for all architectures
+│   ├── models/                       # images of OpenWrt for certain routers
 │   ├── architectures.txt             # which these are
-│   ├── post-install, pre-deinstall   # scripts of the package
-│   └── test-files/, test-packages.txt  # the router of the tests
+│   └── post-install, pre-deinstall   # scripts of the package
 ├── tests/
-│   ├── vm.py                         # tests the image in virtual machines
-│   └── home.py                       # tests the package in virtual machines
+│   ├── config.boot                   # a configuration to start with
+│   ├── try.sh                        # a plain OpenWrt with the package, to try it
+│   ├── vm.py                         # what NetCLI configures, in virtual machines
+│   ├── home.py                       # the package on a home router, too
+│   └── image.py                      # the image for QEMU
 ├── docs/
 │   ├── recipes.md                    # configurations to copy
 │   └── home-router.md                # installing and using the package
 ├── .forgejo/                         # not on GitHub
-│   ├── workflows/kvm.yml             # CI of the image
-│   ├── workflows/router.yml          # CI of the package
-│   ├── check.sh, fetch.sh             # steps that both share
-│   ├── openwrt-version               # the version of OpenWrt for both
-│   └── release.py                    # publishes a release
+│   ├── workflows/packages.yml        # builds and tests packages and images
+│   ├── workflows/publish.yml         # a new tag puts the code on GitHub
+│   ├── check.sh, fetch.sh            # steps of packages.yml
+│   └── openwrt-version               # the version of OpenWrt
 ├── CHANGELOG.md
 ├── ARCHITECTURE.md                   # how it is built, and why
 └── DEVELOPMENT.md                    # adding things, checks, releases
 ```
 
-## Try a built image
-
-A CI build artifact should include the compressed disk image, its checksum/manifest, and `run-qemu.sh`.
-
-With QEMU and the required host tools installed, run:
+## Try it in QEMU
 
 ```sh
-chmod +x run-qemu.sh
-./run-qemu.sh
+tests/try.sh netcli-*-x86_64.apk
 ```
 
-The script starts the image with a serial console and forwards host TCP port `2222` to the guest's SSH port. Once the image has booted and SSH is configured for your test environment:
+In the archive with the packages the script is there, too: `bash try.sh`, without a file name.
+
+This downloads a plain OpenWrt, starts it and copies the package to it. When it says so, press Enter, remove LuCI, which NetCLI replaces, and install the package:
 
 ```sh
-ssh root@127.0.0.1 -p 2222
+apk del $(apk info | grep -E '^(luci|liblucihttp|rpcd-mod-luci|uhttpd)')
+apk update && apk add --allow-untrusted /root/netcli.apk
+netcli
 ```
 
-Use a disposable test environment and follow the current build artifact's instructions. Do not expose SSH to an untrusted network.
+The configuration of NetCLI is empty at first: what OpenWrt has set up goes on working, and NetCLI does not touch it. `import configuration` makes a configuration of it, see [NetCLI on a home router](docs/home-router.md#import-what-openwrt-has). `/root/config.boot` is one to start with, a LAN with a DHCP server, the WAN, NAT and a firewall:
+
+```text
+configure
+load /root/config.boot
+compare
+commit
+save
+```
+
+`netcli --autostart` opens NetCLI at every login. Every start is a new machine; Ctrl-A X ends it. `eth0` is the LAN and `eth1` the WAN. SSH is at port 2222 of your computer. It needs QEMU, `curl` and `scp`.
 
 ## Build and test the Rust CLI
 
@@ -354,9 +318,9 @@ PATH="$PWD/target/uci:$PATH" cargo test --locked --features test-hooks
 cargo build --release --target x86_64-unknown-linux-musl --locked
 ```
 
-The Forgejo workflows, which are not on GitHub, also check shell scripts, build the static CLI, download the configured OpenWrt ImageBuilder, verify its checksum, and assemble the image.
+The Forgejo workflows, which are not on GitHub, also check shell scripts, build the packages, and install them on a plain OpenWrt in QEMU.
 
-The ImageBuilder checksum is checked by default. Verification of the OpenWrt checksum signature is enabled when the `OPENWRT_GPG_FPR` repository variable is configured; without it, CI reports a warning and does not verify that signature.
+The checksums of what they download from OpenWrt are checked by default. Verification of the OpenWrt checksum signature is enabled when the `OPENWRT_GPG_FPR` repository variable is configured; without it, CI reports a warning and does not verify that signature.
 
 How to add settings, commands and features is in [`DEVELOPMENT.md`](DEVELOPMENT.md).
 
@@ -364,7 +328,7 @@ How to add settings, commands and features is in [`DEVELOPMENT.md`](DEVELOPMENT.
 
 NetCLI is one program with one task: it turns a configuration into UCI files. Routing, DNS, DHCP and the firewall stay the job of OpenWrt's own services.
 
-The code is a core that knows no setting, and features around it: interfaces, firewall, DHCP, system, images. [`ARCHITECTURE.md`](ARCHITECTURE.md) explains both, has a map of all files, and follows a command from the keyboard to the running service.
+The code is a core that knows no setting, and features around it: interfaces, firewall, DHCP, system. [`ARCHITECTURE.md`](ARCHITECTURE.md) explains both, has a map of all files, and follows a command from the keyboard to the running service.
 
 The command registry is intended to be the shared source of truth for parsing, help, and completion. External programs are invoked with argument arrays rather than by constructing shell command strings from user input.
 
@@ -401,6 +365,5 @@ For code changes, please include tests for new behavior and regressions. Avoid m
 This project’s original source code is licensed under the **MIT License** — see the [LICENSE](LICENSE.md) file for details. 
 *(Note: The project was structured, architected, and developed under human supervision with the assistance of AI generation tools).*
 
-### Third-Party & Image Distribution Notes
+### Third-Party Notes
 * **Rust Dependencies:** Dependencies like `reedline` are licensed under their respective open-source terms (MIT/Apache-2.0).
-* **OpenWrt Firmware Images:** Prebuilt firmware images aggregate upstream OpenWrt packages and the Linux kernel, which are licensed under **GPLv2** and other open-source licenses. Distributing whole images implies adherence to GPL source distribution requirements for those components.

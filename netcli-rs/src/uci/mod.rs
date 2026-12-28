@@ -4,8 +4,10 @@
 //! `option netcli '1'` marks the sections that belong to NetCLI. Without it
 //! nobody could tell a setting deleted from the tree from one that somebody
 //! else made.
+mod import;
 mod sections;
 
+pub use import::{Import, Notes, Options, Present, Settings};
 pub use sections::{owned, parse, Edits, Section};
 
 use crate::config::tree::Node;
@@ -20,7 +22,7 @@ pub struct Package {
     /// package, which others refer to. An error refuses the commit.
     pub translate: fn(&mut Edits, network: &[Section], tree: &Node) -> Result<(), String>,
     /// Things worth telling after a commit that succeeds.
-    pub warnings: fn(&[Section], &Node) -> Vec<String>,
+    pub warnings: fn(&[Section], network: &[Section], &Node) -> Vec<String>,
 }
 
 impl Package {
@@ -33,7 +35,7 @@ impl Package {
             name,
             lists,
             translate,
-            warnings: |_, _| Vec::new(),
+            warnings: |_, _, _| Vec::new(),
         }
     }
 

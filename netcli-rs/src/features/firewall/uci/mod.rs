@@ -47,7 +47,7 @@ impl<'a> Zone<'a> {
 pub fn translate(e: &mut Edits, network: &[Section], tree: &Node) -> Result<(), String> {
     let zones = zones(tree)?;
     let offload = offload::chosen(tree, &zones)?;
-    let filtered = !zones.is_empty() || has_base(tree, &["input", "forward", "output"]);
+    let filtered = is_filtered(tree);
     let options = at(tree, "firewall global-options");
     let owner = filtered || options.is_some() || is_owner(e.sections);
     let mut wanted = Vec::new();
@@ -155,6 +155,10 @@ fn has_base(tree: &Node, hooks: &[&str]) -> bool {
     })
 }
 
+fn is_filtered(tree: &Node) -> bool {
+    at(tree, "firewall zone").is_some() || has_base(tree, &["input", "forward", "output"])
+}
+
 /// Policy between the interfaces of a zone.
 fn intra_zone(zone: &Node) -> &'static [&'static str] {
     match value(zone, "intra-zone-filtering action") {
@@ -180,8 +184,16 @@ fn is_owner(sections: &[Section]) -> bool {
 }
 
 /// What a valid firewall may still do unexpectedly.
-pub fn warnings(sections: &[Section], tree: &Node) -> Vec<String> {
+pub fn warnings(sections: &[Section], network: &[Section], tree: &Node) -> Vec<String> {
     let mut found = Vec::new();
+    if is_filtered(tree) {
+        found.extend(left_out(sections, network, tree).iter().map(|name| {
+            format!(
+                "network '{name}' is not in the configuration, and its zone in OpenWrt's \
+                 firewall is off: its clients may have no connection"
+            )
+        }));
+    }
     let zones = instances(tree, "firewall zone");
     if zones.is_empty() {
         if is_owner(sections) && !has_base(tree, &["input", "forward"]) {
@@ -226,6 +238,30 @@ pub fn warnings(sections: &[Section], tree: &Node) -> Vec<String> {
         }
     }
     found
+}
+
+/// Networks that only OpenWrt knows, for example of a guest WiFi, and that had
+/// a zone in its firewall.
+fn left_out<'a>(sections: &[Section], network: &'a [Section], tree: &Node) -> Vec<&'a str> {
+    let zones = sections.iter().filter(|s| s.kind == "zone" && !s.marked());
+    let had_zone: Vec<&str> = zones
+        .filter(|s| !s.is("enabled", "0"))
+        .flat_map(|s| s.values("network"))
+        .flat_map(|names| names.split_whitespace())
+        .collect();
+    let interfaces = interfaces(tree);
+    let is_known = |s: &Section| {
+        let own = |i: &Interface| {
+            s.is("device", &i.device) || !i.member && section_name(network, tree, &i.name) == s.id
+        };
+        // a DHCPv6 client has a port that is told about by itself
+        s.marked() || ipv6::is_client(s) || interfaces.iter().any(own)
+    };
+    let is_off = |s: &Section| s.is("disabled", "1") || s.is("proto", "none");
+    let left = network.iter().filter(|s| {
+        s.kind == "interface" && had_zone.contains(&s.id.as_str()) && !is_off(s) && !is_known(s)
+    });
+    left.map(|s| s.id.as_str()).collect()
 }
 
 /// The zones of the tree, checked against each other.

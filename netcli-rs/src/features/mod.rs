@@ -14,6 +14,8 @@ mod sample;
 mod system;
 #[cfg(test)]
 mod tests;
+mod tools;
+mod wireless;
 
 use crate::registry::{Feature, Registry};
 use std::sync::LazyLock;
@@ -22,9 +24,11 @@ use std::sync::LazyLock;
 /// network comes first, those that look at its interfaces last.
 const FEATURES: &[Feature] = &[
     interfaces::FEATURE,
+    wireless::FEATURE,
     firewall::FEATURE,
     system::FEATURE,
     dhcp::FEATURE,
+    tools::FEATURE,
     #[cfg(feature = "kvm")]
     kvm::FEATURE,
 ];

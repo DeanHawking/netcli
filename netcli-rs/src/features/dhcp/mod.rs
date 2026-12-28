@@ -2,6 +2,7 @@
 //! router for.
 mod advice;
 mod commands;
+mod import;
 mod leases;
 mod restart;
 mod tree;
@@ -31,5 +32,6 @@ pub const FEATURE: Feature = Feature {
         },
     ],
     advice: advice::advice,
+    import: import::import,
     ..Feature::NONE
 };

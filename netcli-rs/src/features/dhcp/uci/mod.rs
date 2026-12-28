@@ -1,7 +1,7 @@
 //! dnsmasq: DNS forwarding, local host names and the DHCP server.
 mod dhcp6;
 
-pub use dhcp6::port_of;
+pub use dhcp6::{port_of, RA_FLAGS, RA_OPTIONS};
 
 use crate::config::address::{address_number, Cidr};
 use crate::config::tree::{instances, value, values, Node};
@@ -19,12 +19,45 @@ const DEFAULT_LEASE: &str = "86400";
 pub fn translate(e: &mut Edits, network: &[Section], tree: &Node) -> Result<(), String> {
     dns(e, tree)?;
     let hosts = host_names(tree)?;
+    replace_foreign(e, "domain", |old| {
+        let same = |new: &Section| {
+            let (mut new, own) = (new.options.iter(), old.options.len() + 1);
+            new.len() == own && new.all(|(o, v)| o == "netcli" || old.values(o) == v)
+        };
+        hosts.iter().any(same)
+    });
     e.replace_all(|s| s.kind == "domain" && s.marked(), &hosts);
     let mut pools = Pools::default();
     let mut mappings = servers(e, &mut pools, network, tree)?;
     mappings.append(&mut dhcp6::translate(e, &mut pools, network, tree)?);
+    // dnsmasq does not start with an address given twice
+    replace_foreign(e, "host", |old| {
+        let mut new = mappings.iter();
+        new.any(|new| {
+            let same = |option| {
+                let new: Vec<&str> = new.values(option).iter().map(String::as_str).collect();
+                has_address(old, option, &new)
+            };
+            same("mac") || same("ip")
+        })
+    });
     e.replace_all(|s| s.kind == "host" && s.marked(), &mappings);
     Ok(())
+}
+
+/// Whether an option of a `host` section has one of these MAC or IP addresses.
+pub fn has_address(host: &Section, option: &str, addresses: &[&str]) -> bool {
+    let own = host.values(option).iter();
+    own.flat_map(|v| v.split_whitespace())
+        .any(|a| addresses.iter().any(|b| a.eq_ignore_ascii_case(b)))
+}
+
+/// Removes sections of others that the tree has now.
+fn replace_foreign(e: &mut Edits, kind: &str, is_in_tree: impl Fn(&Section) -> bool) {
+    let foreign = |s: &&Section| s.kind == kind && !s.marked();
+    for s in e.sections.iter().filter(foreign).filter(|s| is_in_tree(s)) {
+        e.delete(&s.id);
+    }
 }
 
 /// The `dhcp` sections that this commit adds.

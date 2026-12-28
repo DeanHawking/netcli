@@ -16,6 +16,7 @@ An area of the router is a feature: a directory in `src/features/` that describe
 | `check` | refuses what the hardware cannot do; not asked at boot |
 | `rewrite` | replaces what must not be stored as typed, such as a password |
 | `advice` | settings that are valid but have no effect |
+| `import` | reads its UCI files into a first tree, for `import configuration` |
 | `commands` | commands of operational mode |
 
 `commit`, undoing a failed one, `commit-confirm`, booting, `show`, `compare`, `?` and Tab follow from these. To add a feature `x`:
@@ -26,8 +27,8 @@ An area of the router is a feature: a directory in `src/features/` that describe
 If a router can do without it, or it needs a package of its own, make it optional:
 
 3. Put `#[cfg(feature = "x")]` before both lines.
-4. Add `x = []` to `[features]` in `Cargo.toml`, and `x` to `default` if the image has it. For the package, name it in `cargo build` of `router/build.sh` (`--features x`) and in the check of `router.yml`.
-5. If the image has it, add its OpenWrt packages to `kvm/packages.txt`. On home routers the user installs them, `needs` tells which.
+4. Add `x = []` to `[features]` in `Cargo.toml`. For the package, name it in `cargo build` of `router/build.sh` (`--features x`) and in `.forgejo/check.sh`.
+5. If it needs an OpenWrt package, `needs` tells the user which.
 
 Rules, which tests check where they can:
 
@@ -36,6 +37,7 @@ Rules, which tests check where they can:
 - `tree` starts at the root. A container that others have, too, such as `service` or `interfaces ethernet`, is declared again with only the new children; they are merged, and the help and type of the first one count. The same setting in two features is an error.
 - A UCI file belongs to one feature. Others can read it through `services`.
 - Only touch sections and options that the tree sets, or that carry a mark of an earlier commit: the owner of a router may have configured the rest in another way.
+- `import` leaves nothing out silently: `Options` remembers what was read, the rest goes to `keep_rest` if it stays in effect after a commit, or to `lose` if not.
 - A type of value that only the feature has is a `ParamType::Custom`; its `names` offers existing names for Tab, from the system or from the configuration.
 
 A build without a feature does not know its settings. It does not drop them: such a `config.boot` is refused as a whole, with the line, and OpenWrt starts with the UCI files as they were.
@@ -87,41 +89,56 @@ cargo build --release --target x86_64-unknown-linux-musl --locked
 
 Clippy and the tests also have to pass with `--no-default-features`.
 
-Test a built image in virtual machines, about five minutes without KVM:
+CI does this with `.forgejo/check.sh`.
+
+Build the package for x86-64 and test it on a plain OpenWrt in virtual machines. This needs QEMU and the internet:
 
 ```sh
-tests/vm.py openwrt-*-squashfs-combined.img.gz --provider provider.img.gz
+.forgejo/fetch.sh imagebuilder x86/64    # for its `apk`, which makes the package
+.forgejo/fetch.sh image x86/64           # OpenWrt as it is published
+APK=$(echo tools/openwrt-imagebuilder-*/staging_dir/host/bin/apk) router/build.sh out x86_64
+tests/home.py downloads/*-combined.img.gz out/netcli-*-x86_64.apk
+tests/vm.py downloads/*-combined.img.gz out/netcli-*-x86_64.apk
 ```
 
-The provider is the same image with one more package, `rp-pppoe-server`; the CI workflow shows how to build it. Without `--provider`, PPPoE, IPv6 and WireGuard are not tested. A group (`network`, `provider`, `recipes`, `system`) can be named to run it alone.
+Without `.forgejo/`, which is not on GitHub, take both files from `https://downloads.openwrt.org`. The packages that the machines install come from there, too, through the test program.
 
-It covers the default configuration, a client behind the router, the firewall with chains and with zones, flow offloading, `commit-confirm`, a power cut, two images with a power cut while one is installed, the factory reset, the recipes of `docs/recipes.md` with real traffic, and over PPPoE: the MTU, IPv6 with prefix delegation and a WireGuard tunnel, before and after a power cut. `VM_LOGS=DIR` keeps the consoles of a failed run.
+- `home.py` is a home router: WiFi, and ports called `wan`, `lan1` and `lan2`. It installs the package and takes over the network and the firewall: on one router with `import configuration`, after a guest WiFi was set up in OpenWrt, on another with the lines of `docs/home-router.md`, where it is removed again. A client behind the router and one in the WiFi must reach the WAN after every step.
+- `vm.py` starts with `tests/config.boot`, `eth0` as the WAN and `eth1` as the LAN. The group `network` has a client behind the router, the firewall with chains and with zones, flow offloading, `commit-confirm` and a power cut; `recipes` the recipes of `docs/recipes.md` with real traffic; `provider` PPPoE, IPv6 with prefix delegation and WireGuard; `system` services, settings of the kernel and commits that fail. Name a group to run it alone.
 
-Test the package, about five minutes without KVM:
+`VM_LOGS=DIR` keeps the consoles of a failed run.
 
-```sh
-APK=<ImageBuilder>/staging_dir/host/bin/apk router/build.sh out x86_64
-tests/home.py home.img.gz out/netcli-*-x86_64.apk
-```
+### An image for a model
 
-`home.img.gz` is an image of the ImageBuilder with the packages of `router/test-packages.txt` and `FILES=router/test-files`, which gives the ports the names `wan`, `lan1` and `lan2`. The test installs the package on it, takes over the network and the firewall with the lines of `docs/home-router.md`, and removes it again; a client behind the router must reach the WAN after every step.
+The last job of `packages.yml`, `image`, compiles nothing: it puts the package that has passed the tests into an image of OpenWrt for each model. The image is the artifact `openwrt-<model>` of the run. It has NetCLI at the login, no LuCI, and starts with a configuration.
+
+A model is a file in `router/models/`; add its name to `matrix` of the job, too:
+
+| Line | What |
+| --- | --- |
+| `TARGET`, `PROFILE` | how OpenWrt calls the router, as on its page on <https://openwrt.org/toh/start> |
+| `CONFIG` | the configuration to start with, with the ports of this model |
+| `PACKAGES` | packages to add, and with `-` in front those to leave out |
+
+`qemu` is a virtual machine: `eth0` the WAN, `eth1` the LAN. `tests/image.py` starts it with a client behind it.
+
+### Two systems on x86
+
+`features/kvm/` keeps two versions of the system side by side and resets the router. It is neither in the package nor in the image for QEMU, but CI compiles and tests its code.
 
 ## Making a release
 
 1. Set `version` in `netcli-rs/Cargo.toml`, run `cargo check` for `Cargo.lock`, and describe the version in `CHANGELOG.md`.
-2. Commit to `main` and wait for CI.
-3. `git tag -a v0.2.0 -m "NetCLI 0.2.0"` and `git push origin v0.2.0`.
+2. Commit to `main`. `packages.yml` builds the packages and tests them; they are the artifact `netcli-packages` of its run, together with `try.sh`, which starts a plain OpenWrt in QEMU to try them.
+3. When it is green, `git tag -a v0.2.0 -m "NetCLI 0.2.0"` and `git push origin v0.2.0`, or make a release with a new tag in Forgejo.
 
-Two pipelines run, which share their steps in `.forgejo/check.sh` and `.forgejo/fetch.sh`: `kvm.yml` for the image and `router.yml` for the packages. Each checks that tag, version and changelog agree, builds, tests, and only then adds its files to the release; the first one creates it. So a release is complete when both are done. If one fails, fix the cause and run it again: it replaces its own files.
+The tag starts `publish.yml`. It does not look at `packages.yml` and builds nothing: it checks that the tag is the version of the code, and puts the code without `.forgejo/` on GitHub, as one commit on `main` with the tag. Each step does one thing, so the red one tells what is wrong. A tag that GitHub has already is never overwritten: the run fails.
 
-Both also publish on GitHub: the image, the archive of the packages, and the code without `.forgejo/`. The code of a version is one commit on `main` there, with the tag. It needs in the settings of the Forgejo repository, under Actions:
+This needs in the settings of the Forgejo repository, under Actions:
 
 - the variable `GH_MIRROR_REPO`: `owner/name` of the GitHub repository;
+- the variables `GH_MIRROR_NAME` and `GH_MIRROR_EMAIL`: the author of the commits on GitHub, which everybody can see;
 - the secret `GH_MIRROR_TOKEN`: a fine-grained GitHub token for this repository with `Contents: Read and write`.
-
-Without them these steps only warn. They add to what is on GitHub and never overwrite it: if the tag is there with other code, they fail.
-
-Take the files from the release. What Forgejo offers on the page of a pipeline run is packed into a zip once more.
 
 ## Licensing
 
@@ -134,6 +151,12 @@ bridge, odhcpd of OpenWrt 25.12 keeps the index of the old device and the LAN
 gets no more router advertisements. `reload` does not help, so
 `features/dhcp/restart.rs` asks for a restart in this case only. Plain `uci` with `reload_config` has the same
 problem.
+
+### WiFi in a bridge
+
+A WiFi network is not among the `ports` of its bridge: netifd adds it, because `option network` of the `wifi-iface` names an interface whose device is a bridge. netifd cannot tag its VLANs, so on a bridge with `enable-vlan` the network gets the interface of one VLAN, `br0.10`. An interface without a bridge has no `device` in `/etc/config/network`; it gets the one of the `wifi-iface`.
+
+`wifi-device` sections come from OpenWrt, which finds the radios at the first boot. NetCLI never makes one, and only touches those that the tree mentions or uses.
 
 ### MTU of PPPoE
 
@@ -163,11 +186,14 @@ reloads it when a network with a zone comes up.
 
 ### Ctrl-C and lost connections
 
-`signal.rs` keeps an interactive session alive on Ctrl-C with an empty
-handler. `SIG_IGN` would not do: programs would inherit it. While the
-configuration changes, SIGINT, SIGHUP and SIGTERM wait until the lock is
-released, and programs started with `Runner::run_shielded` are in a process
-group that the terminal does not signal. So no commit stops halfway.
+`signal.rs` keeps an interactive session alive on Ctrl-C and Ctrl-\ with an
+empty handler. `SIG_IGN` would not do: programs would inherit it. While the
+configuration changes, these signals, Ctrl-Z, SIGHUP and SIGTERM wait until the
+lock is released, and programs started with `Runner::run_shielded` are in a
+process group that the terminal does not signal. So no commit stops halfway.
+
+Ctrl-C and Ctrl-D at a question end the command: `Env::confirm` returns an
+error, never the default answer.
 
 ### Commits while the router starts
 

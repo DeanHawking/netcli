@@ -88,6 +88,11 @@ pub const COMMANDS: &[Command] = &[
     command!(["exit"], "Go to the top, from there leave", Session(Exit)),
     command!(["exit" "discard"], "Drop the changes and leave", Session(ExitDiscard)),
     command!(
+        ["import" "configuration"],
+        "Take the settings that OpenWrt has as candidate",
+        Session(Import)
+    ),
+    command!(
         ["load"],
         "Take the saved configuration as candidate",
         Session(Load)

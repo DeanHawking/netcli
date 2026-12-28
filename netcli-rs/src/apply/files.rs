@@ -3,7 +3,7 @@ use super::{Change, Outcome, System, R};
 use crate::config::file;
 use crate::config::tree::Node;
 use crate::system::disk::{at, fresh_dir, mode, read_if_there, remove_dir};
-use crate::uci;
+use crate::uci::{self, Section};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -15,6 +15,12 @@ pub(super) fn reversed(changes: &[Change]) -> Vec<Change> {
         new: c.old.clone(),
     };
     changes.iter().map(swap).collect()
+}
+
+/// Under its own name `uci` would mix in changes that other tools have staged
+/// for the package in /tmp/.uci.
+fn staged_name(package: &str) -> String {
+    format!("netcli_{package}")
 }
 
 impl System<'_> {
@@ -57,24 +63,19 @@ impl System<'_> {
     }
 
     fn prepare_packages(&self, tree: &Node) -> R<(Vec<Change>, Vec<String>)> {
-        let stage = self.paths().run.join("stage");
-        fresh_dir(&stage)?;
+        let stage = self.stage()?;
         let mut changes = Vec::new();
         let mut warnings = Vec::new();
         let mut network = Vec::new();
         for package in &self.parts.packages {
             let name = package.name;
-            let old = read_if_there(&self.place(name))?;
-            // Under its own name `uci` would mix in changes that other tools
-            // have staged for the package in /tmp/.uci.
-            let staged = format!("netcli_{name}");
+            let (old, sections) = self.staged(&stage, name)?;
+            let staged = staged_name(name);
             let copy = stage.join(&staged);
-            at(&copy, fs::write(&copy, &old))?;
-            let sections = uci::parse(&self.uci(&stage, &["show", &staged], "")?);
             if name == "network" {
                 network = sections.clone();
             }
-            warnings.extend((package.warnings)(&sections, tree));
+            warnings.extend((package.warnings)(&sections, &network, tree));
             let commands = package.edits(&sections, &network, tree)?;
             if commands.is_empty() {
                 continue;
@@ -89,6 +90,23 @@ impl System<'_> {
         }
         at(&stage, remove_dir(&stage))?;
         Ok((changes, warnings))
+    }
+
+    /// An empty directory for private copies.
+    pub(super) fn stage(&self) -> R<PathBuf> {
+        let stage = self.paths().run.join("stage");
+        fresh_dir(&stage)?;
+        Ok(stage)
+    }
+
+    /// Copies a UCI file into `stage`; its content and its sections.
+    pub(super) fn staged(&self, stage: &Path, package: &str) -> R<(Vec<u8>, Vec<Section>)> {
+        let old = read_if_there(&self.place(package))?;
+        let staged = staged_name(package);
+        let copy = stage.join(&staged);
+        at(&copy, fs::write(&copy, &old))?;
+        let sections = uci::parse(&self.uci(stage, &["show", &staged], "")?);
+        Ok((old, sections))
     }
 
     /// Runs `uci` on the private copies in `stage`.

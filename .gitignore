@@ -1,6 +1,9 @@
-build-work/
 netcli-rs/target/
 /openwrt*
 /downloads/
 /tools/
 /out/
+/image/
+/packages/
+/root/
+__pycache__/

@@ -11,7 +11,7 @@ use reedline::{
     Reedline, ReedlineEvent, ReedlineMenu, ReedlineRawEvent, Signal, Span,
 };
 use std::borrow::Cow;
-use std::io;
+use std::io::{self, Write};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -202,7 +202,7 @@ pub fn run_repl(registry: &'static Registry, new_env: fn() -> Env) {
             (prompt, s.banner())
         };
         if let (true, Some(banner)) = (show_banner, banner) {
-            println!("{banner}");
+            let _ = writeln!(io::stdout(), "{banner}");
         }
         show_banner = true;
         let typed = ahead.lock().unwrap().next();
@@ -223,7 +223,8 @@ pub fn run_repl(registry: &'static Registry, new_env: fn() -> Env) {
                 match before.strip_suffix('?') {
                     Some(before) if !in_quotes(before) => {
                         line_editor.run_edit_commands(&[EditCommand::Backspace]);
-                        print!("\n{}", session.lock().unwrap().help(env, before));
+                        let help = session.lock().unwrap().help(env, before);
+                        let _ = write!(io::stdout(), "\n{help}");
                     }
                     _ => show_banner = false,
                 }

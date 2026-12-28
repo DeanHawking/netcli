@@ -1,6 +1,6 @@
 # Recipes
 
-The factory configuration only makes the internet work: `eth0` is the WAN, `eth1` the LAN. Everything else is up to you. Each recipe here starts from the factory configuration.
+The configuration to start with, [`tests/config.boot`](../tests/config.boot), only makes the internet work: `eth0` is the WAN, `eth1` the LAN. Everything else is up to you. Each recipe here starts from it. On a router where you installed the package, use the names of your ports: [home-router.md](home-router.md) tells how to get this far.
 
 Enter the lines in configuration mode, then apply them so that a mistake cannot lock you out:
 
@@ -16,7 +16,7 @@ Without `confirm`, the router goes back to the old configuration after 5 minutes
 
 ## Password, SSH key, name and time zone
 
-Do this first: the image has no root password.
+Do this first: a new OpenWrt has no root password.
 
 ```text
 set system login user root authentication plaintext-password 'my password'
